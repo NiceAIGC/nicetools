@@ -29,6 +29,9 @@ import {
   maskSecret,
   prettyJson,
   resolveEndpoint,
+  redactKey,
+  safeDisplayURL,
+  safeHeaderValue,
   runConnectivityTest,
   type ApiFormat,
   type TargetConfig,
@@ -51,6 +54,7 @@ type ResultTab = "text" | "raw" | "request";
 const formatOptions: { key: ApiFormat; label: string }[] = [
   { key: "openai", label: "OpenAI 格式" },
   { key: "anthropic", label: "Claude 格式" },
+  { key: "gemini", label: "Gemini 格式" },
 ];
 
 function createId(): string {
@@ -72,24 +76,20 @@ export default function LlmConnectivity() {
   const [fetchingModels, setFetchingModels] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
-  const preset = providerPresets.find((item) => item.baseUrl && item.baseUrl === config.baseUrl);
+  const authDrafts = useRef<Partial<Record<"legacy" | "gemini", Pick<TargetConfig, "apiKey" | "extraHeaders">>>>({});
+  const preset = providerPresets.find((item) => item.baseUrl && item.baseUrl === config.baseUrl && item.format === config.format);
   const curl = useMemo(() => buildCurl(config), [config]);
   const requestPreview = useMemo(() => {
     const built = buildRequest(config);
-    const headerLines = Object.entries(built.headers).map(([name, value]) => {
-      const lower = name.toLowerCase();
-      if (lower === "authorization") return `${name}: Bearer ${maskSecret(value.replace(/^Bearer /i, ""))}`;
-      if (lower === "x-api-key") return `${name}: ${maskSecret(value)}`;
-      return `${name}: ${value}`;
-    });
+    const headerLines = Object.entries(built.headers).map(([name, value]) => `${name}: ${safeHeaderValue(name, value, config)}`);
     return {
-      url: built.url,
+      url: safeDisplayURL(built.url, config),
       headers: headerLines.join("\n"),
-      body: built.body ? prettyJson(built.body) : "{}",
+      body: built.body ? prettyJson(redactKey(built.body, config)) : "{}",
       error: built.error,
     };
   }, [config]);
-  const endpoint = resolveEndpoint(config.format, config.baseUrl);
+  const endpoint = safeDisplayURL(resolveEndpoint(config.format, config.baseUrl, config.model, config.stream), config);
   const savedModels = useMemo(() => {
     const set = new Set<string>();
     for (const item of models) set.add(item);
@@ -108,7 +108,18 @@ export default function LlmConnectivity() {
 
   function changeFormat(format: ApiFormat) {
     // Claude 原生格式必须带 max_tokens
-    update({ format, maxTokens: format === "anthropic" ? (config.maxTokens ?? 64) : config.maxTokens });
+    if (format === config.format) return;
+    setModels([]);
+    setResult(null);
+    setShowKey(false);
+    const currentAuth = config.format === "gemini" ? "gemini" : "legacy";
+    const nextAuth = format === "gemini" ? "gemini" : "legacy";
+    authDrafts.current[currentAuth] = { apiKey: config.apiKey, extraHeaders: config.extraHeaders };
+    update({
+      format,
+      ...(currentAuth !== nextAuth ? authDrafts.current[nextAuth] ?? { apiKey: "", extraHeaders: "" } : {}),
+      maxTokens: format === "anthropic" ? (config.maxTokens ?? 64) : config.maxTokens,
+    });
   }
 
   function applyPreset(key: string) {
@@ -116,6 +127,7 @@ export default function LlmConnectivity() {
     if (!target) return;
     update({
       format: target.format,
+      ...(target.format !== config.format && (target.format === "gemini" || config.format === "gemini") ? {apiKey: ""} : {}),
       baseUrl: target.baseUrl,
       model: target.model,
       extraHeaders: target.extraHeaders,
@@ -177,8 +189,8 @@ export default function LlmConnectivity() {
       id: createId(),
       name: profileName(config),
       format: config.format,
-      baseUrl: config.baseUrl.trim(),
-      apiKey: config.apiKey.trim(),
+      baseUrl: config.format === "gemini" ? safeDisplayURL(config.baseUrl.trim(), config) : config.baseUrl.trim(),
+      apiKey: config.format === "gemini" ? "" : config.apiKey.trim(),
       model: config.model.trim(),
       savedAt: Date.now(),
     };
@@ -191,7 +203,7 @@ export default function LlmConnectivity() {
     ].slice(0, 30);
     setProfiles(next);
     storeProfiles(next);
-    addToast({ title: "已保存到本地记录", description: "Base URL / Key / 模型名均已记录，下次可直接载入。" });
+    addToast({ title: "已保存到本地记录", description: config.format === "gemini" ? "已记录 Base URL 和模型名，下次使用时重新填写 Key。" : "Base URL / Key / 模型名均已记录，下次可直接载入。" });
   }
 
   function applyProfile(id: string) {
@@ -200,7 +212,8 @@ export default function LlmConnectivity() {
     update({
       format: target.format,
       baseUrl: target.baseUrl,
-      apiKey: target.apiKey,
+      apiKey: target.format === "gemini" ? "" : target.apiKey,
+      ...(target.format !== config.format && (target.format === "gemini" || config.format === "gemini") ? {extraHeaders: ""} : {}),
       model: target.model,
       maxTokens: target.format === "anthropic" ? (config.maxTokens ?? 64) : config.maxTokens,
     });
@@ -216,6 +229,7 @@ export default function LlmConnectivity() {
 
   function clearAll() {
     clearLocalRecords();
+    authDrafts.current = {};
     setProfiles([]);
     setModels([]);
     setConfig(loadDraft());
@@ -242,6 +256,7 @@ export default function LlmConnectivity() {
     metrics.push({ label: "耗时", value: `${result.latencyMs} ms` });
     if (result.firstTokenMs !== null) metrics.push({ label: "首字", value: `${result.firstTokenMs} ms` });
     if (config.stream) metrics.push({ label: "分片", value: String(result.chunks) });
+    if (result.finishReason) metrics.push({ label: "结束原因", value: result.finishReason });
     if (result.text) metrics.push({ label: "输出", value: `${result.text.length} 字` });
     const { inputTokens, outputTokens, totalTokens } = result.usage ?? {
       inputTokens: null,
@@ -264,6 +279,7 @@ export default function LlmConnectivity() {
               color="primary"
               size="md"
               classNames={{ panel: "hidden" }}
+              isDisabled={running}
               selectedKey={config.format}
               onSelectionChange={(key) => changeFormat(key as ApiFormat)}
             >
@@ -274,10 +290,10 @@ export default function LlmConnectivity() {
             </Tabs>
             <div className="flex flex-wrap items-center gap-2">
               <Chip size="sm" variant="flat">
-                {config.format === "openai" ? "POST /chat/completions" : "POST /messages"}
+                {config.format === "gemini" ? (config.stream ? "POST :streamGenerateContent?alt=sse" : "POST :generateContent") : config.format === "openai" ? "POST /chat/completions" : "POST /messages"}
               </Chip>
               <Chip size="sm" variant="flat">
-                {config.format === "openai" ? "Authorization: Bearer" : "x-api-key + anthropic-version"}
+                {config.format === "gemini" ? "x-goog-api-key" : config.format === "openai" ? "Authorization: Bearer" : "x-api-key + anthropic-version"}
               </Chip>
             </div>
           </div>
@@ -312,7 +328,7 @@ export default function LlmConnectivity() {
               aria-label="Base URL"
               label="Base URL"
               labelPlacement="outside"
-              placeholder="https://api.openai.com/v1"
+              placeholder={config.format === "gemini" ? "https://generativelanguage.googleapis.com" : "https://api.openai.com/v1"}
               className="md:col-span-2"
               value={config.baseUrl}
               spellCheck="false"
@@ -341,7 +357,7 @@ export default function LlmConnectivity() {
               aria-label="模型名称"
               label="模型名称"
               labelPlacement="outside"
-              placeholder="gpt-4o-mini / claude-3-5-haiku-latest"
+              placeholder={config.format === "gemini" ? "gemini-3.5-flash-lite" : "gpt-4o-mini / claude-3-5-haiku-latest"}
               value={config.model}
               spellCheck="false"
               onValueChange={(value) => update({ model: value })}
@@ -515,7 +531,7 @@ export default function LlmConnectivity() {
           <div>
             <p className="font-semibold text-foreground">curl 复测命令</p>
             <p className="text-xs text-default-500">
-              浏览器可能被 CORS 拦截，复制到终端执行可确认真实链路{config.stream ? "（-N 关闭缓冲以观察流式输出）" : ""}
+              复制到终端前，将 <Code size="sm">&lt;API_KEY&gt;</Code> 替换为实际密钥{config.stream ? "（-N 关闭缓冲以观察流式输出）" : ""}
             </p>
           </div>
           <Button size="sm" variant="flat" onPress={copyCurl}>
@@ -607,7 +623,7 @@ export default function LlmConnectivity() {
           <div>
             <p className="font-semibold text-foreground">本地记录</p>
             <p className="text-xs text-default-500">
-              保存后 Base URL / API Key / 模型名都会写入浏览器 localStorage，仅保存在本机（不会上传）；公共电脑请及时清空。
+              配置保存在当前浏览器。Gemini 记录保存 Base URL 和模型名，载入后需重新填写 Key。
             </p>
           </div>
           <span className="shrink-0 text-xs text-default-400">{profiles.length} 条</span>
@@ -615,7 +631,7 @@ export default function LlmConnectivity() {
         <CardBody className="gap-3 pt-0">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-default-500">
-              点击「保存配置」记录当前 Base URL / Key / 模型名；「载入」后直接开始测试。
+              点击「保存配置」记录当前参数，再用「载入」恢复。
             </p>
             <Button
               size="sm"
@@ -642,7 +658,7 @@ export default function LlmConnectivity() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-foreground">{item.name}</p>
                     <p className="truncate text-xs text-default-500">
-                      {item.format === "anthropic" ? "Claude 格式" : "OpenAI 格式"} · {item.baseUrl}
+                      {formatOptions.find((option) => option.key === item.format)?.label} · {item.baseUrl}
                       {item.model ? ` · 模型 ${item.model}` : ""}
                       {item.apiKey ? ` · Key ${maskSecret(item.apiKey)}` : " · 无 Key"}
                     </p>
