@@ -1,7 +1,8 @@
-// OpenAI / Claude 两种接口格式的连通性测试：请求构造、curl 生成、SSE 解析。
+// OpenAI / Claude / Gemini 接口格式的连通性测试：请求构造、curl 生成、SSE 解析。
 import { toolFetch } from "../../api/client";
+import { geminiCompletion, geminiEndpoint, isCredentialName } from "./gemini";
 
-export type ApiFormat = "openai" | "anthropic";
+export type ApiFormat = "openai" | "anthropic" | "gemini";
 
 export interface TargetConfig {
   format: ApiFormat;
@@ -30,6 +31,7 @@ export interface TestResult {
   status: number | null;
   url: string;
   latencyMs: number;
+  finishReason?: string;
   firstTokenMs: number | null;
   text: string;
   raw: string;
@@ -57,8 +59,10 @@ const ANTHROPIC_VERSION = "2023-06-01";
  * - 只给域名（如 https://api.openai.com）时补全 /v1 + 终点；
  * - 已带路径（如 https://open.bigmodel.cn/api/paas/v4）时只补终点。
  */
-export function resolveEndpoint(format: ApiFormat, baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+export function resolveEndpoint(format: ApiFormat, baseUrl: string, model = "", stream = false): string {
+  if (format === "gemini") return geminiEndpoint(baseUrl, model, stream);
+  const trimmed = baseUrl.trim().replace(/\/+$/, "")
+    .replace(/\/v1beta\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)(?:[?#].*)?$/, "");
   if (!trimmed) return "";
 
   const [full, tail] =
@@ -97,12 +101,26 @@ export function buildRequest(config: TargetConfig): BuiltRequest {
   if (!config.baseUrl.trim()) return { ...empty, error: "请填写 Base URL" };
   if (!config.model.trim()) return { ...empty, error: "请填写模型名称" };
 
-  const url = resolveEndpoint(config.format, config.baseUrl);
+  const url = resolveEndpoint(config.format, config.baseUrl, config.model, config.stream);
+  if (!url) return { ...empty, error: "请填写有效的 Base URL 和模型名称" };
   const extra = parseExtraHeaders(config.extraHeaders);
   if (extra.error) return { ...empty, url, error: extra.error };
 
   const key = config.apiKey.trim();
   const prompt = config.prompt.trim() || "你好";
+
+  if (config.format === "gemini") {
+    const headers = Object.fromEntries(Object.entries(extra.headers).map(([name, value]) => [name.toLowerCase(), value]));
+    headers["content-type"] = "application/json";
+    delete headers.authorization;
+    delete headers["x-api-key"];
+    if (key) headers["x-goog-api-key"] = key;
+    const body = {
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      ...(config.maxTokens === null ? {} : { generationConfig: { maxOutputTokens: config.maxTokens } }),
+    };
+    return { url, headers, body: JSON.stringify(body), error: null };
+  }
 
   if (config.format === "anthropic") {
     const headers: Record<string, string> = {
@@ -142,14 +160,44 @@ export function buildRequest(config: TargetConfig): BuiltRequest {
   return { url, headers, body: JSON.stringify(body), error: null };
 }
 
+export function redactKey(text: string, config: TargetConfig): string {
+  const key = config.apiKey.trim();
+  if (!key) return text;
+  const encoded = encodeURIComponent(key);
+  const masked = encoded === key ? text : text.split(encoded).join("<API_KEY>");
+  return masked.split(key).join("<API_KEY>");
+}
+
+export function safeDisplayURL(value: string, config: TargetConfig): string {
+  try {
+    const url = new URL(value);
+    let changed = !!(url.username || url.password);
+    url.username = "";
+    url.password = "";
+    for (const key of [...url.searchParams.keys()]) {
+      if (!isCredentialName(key)) continue;
+      changed = true;
+      url.searchParams.set(key, "<API_KEY>");
+    }
+    return redactKey(changed ? url.toString() : value, config);
+  } catch {
+    return redactKey(value, config);
+  }
+}
+
+export function safeHeaderValue(name: string, value: string, config: TargetConfig): string {
+  if (!isCredentialName(name)) return redactKey(value, config);
+  return name.toLowerCase() === "authorization" && /^Bearer /i.test(value) ? "Bearer <API_KEY>" : "<API_KEY>";
+}
+
 export function buildCurl(config: TargetConfig): string {
   const built = buildRequest(config);
   if (!built.error && built.url) {
-    const lines = [`curl${config.stream ? " -N" : ""} -X POST '${built.url}'`];
+    const lines = [`curl${config.stream ? " -N" : ""} -X POST '${safeDisplayURL(built.url, config).replace(/'/g, "'\\''")}'`];
     for (const [key, value] of Object.entries(built.headers)) {
-      lines.push(`  -H '${key}: ${value}'`);
+      lines.push(`  -H '${`${key}: ${safeHeaderValue(key, value, config)}`.replace(/'/g, "'\\''")}'`);
     }
-    lines.push(`  -d '${built.body.replace(/'/g, "'\\''")}'`);
+    lines.push(`  -d '${redactKey(built.body, config).replace(/'/g, "'\\''")}'`);
     return lines.join(" \\\n");
   }
   return `# ${built.error ?? "请先补全 Base URL 与模型名称"}`;
@@ -186,6 +234,14 @@ export function mergeUsage(previous: TokenUsage | null, next: TokenUsage): Token
 export function extractUsage(format: ApiFormat, payload: unknown): TokenUsage | null {
   if (typeof payload !== "object" || payload === null) return null;
   const container = payload as Record<string, unknown>;
+  if (format === "gemini") {
+    const usage = container.usageMetadata as Record<string, unknown> | undefined;
+    return usage && typeof usage === "object" ? {
+      inputTokens: readNumber(usage, "promptTokenCount"),
+      outputTokens: readNumber(usage, "candidatesTokenCount"),
+      totalTokens: readNumber(usage, "totalTokenCount"),
+    } : null;
+  }
   const usage = (container.usage ?? (container.message as Record<string, unknown> | undefined)?.usage) as
     | Record<string, unknown>
     | undefined;
@@ -213,7 +269,7 @@ export function extractUsage(format: ApiFormat, payload: unknown): TokenUsage | 
 export function extractCompletion(
   format: ApiFormat,
   payload: unknown,
-): { text: string; error: string | null } {
+): { text: string; error: string | null; finishReason?: string } {
   if (typeof payload !== "object" || payload === null) {
     return { text: "", error: "响应不是 JSON 对象" };
   }
@@ -226,6 +282,12 @@ export function extractCompletion(
         ? apiError
         : ((apiError as Record<string, unknown>).message as string | undefined);
     return { text: "", error: message ? `接口返回错误：${message}` : "接口返回错误" };
+  }
+
+  if (format === "gemini") {
+    const response = geminiCompletion(container);
+    return { ...response, error: response.error ?? (response.text ? null :
+      response.hasCandidate ? `Gemini 未返回文本（${response.finishReason ?? "无结束原因"}）` : "Gemini 响应缺少 candidates") };
   }
 
   if (format === "anthropic") {
@@ -251,6 +313,7 @@ export function extractCompletion(
 }
 
 export interface StreamDelta {
+  finishReason?: string;
   text: string;
   usage: TokenUsage | null;
   done: boolean;
@@ -270,6 +333,8 @@ export function parseStreamPayload(format: ApiFormat, payload: unknown): StreamD
         : ((container.error as Record<string, unknown>).message as string | undefined);
     return { ...empty, error: message ?? "流式响应返回错误" };
   }
+
+  if (format === "gemini") return { ...empty, ...geminiCompletion(container), usage: extractUsage(format, payload) };
 
   if (format === "anthropic") {
     const type = container.type;
@@ -301,6 +366,9 @@ export interface RunHandlers {
 }
 
 interface StreamState {
+  finishReason?: string;
+  ended?: boolean;
+  eventData?: string[];
   text: string;
   raw: string;
   chunks: number;
@@ -321,31 +389,46 @@ function consumeStreamChunk(
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
+    if (format === "gemini") {
+      if (!line) {
+        const eventData = state.eventData?.join("\n");
+        state.eventData = [];
+        if (eventData) appendDelta(format, eventData, state, startedAt);
+      } else {
+        state.raw += `${line}\n`;
+        if (line.startsWith("data:")) (state.eventData ??= []).push(line.slice(5).trim());
+      }
+      continue;
+    }
     if (!line) continue;
     state.raw += `${line}\n`;
     if (!line.startsWith("data:")) continue;
 
-    const data = line.slice(5).trim();
-    if (data === "[DONE]") continue;
-
-    let payload: unknown;
-    try {
-      payload = JSON.parse(data);
-    } catch {
-      continue;
-    }
-
-    const delta = parseStreamPayload(format, payload);
-    if (delta.usage) state.usage = mergeUsage(state.usage, delta.usage);
-    if (delta.error) state.error = delta.error;
-    if (!delta.text) continue;
-
-    if (state.firstTokenMs === null) state.firstTokenMs = Math.round(performance.now() - startedAt);
-    state.chunks += 1;
-    state.text += delta.text;
+    appendDelta(format, line.slice(5).trim(), state, startedAt);
   }
 
   return rest;
+}
+
+function appendDelta(format: ApiFormat, data: string, state: StreamState, startedAt: number) {
+  if (data === "[DONE]") {
+    state.ended = true;
+    return;
+  }
+  const payload = safeParse(data);
+  if (payload === null) {
+    if (format === "gemini") state.error ??= "Gemini 流式事件不是合法 JSON";
+    return;
+  }
+  const delta = parseStreamPayload(format, payload);
+  if (delta.usage) state.usage = mergeUsage(state.usage, delta.usage);
+  if (delta.error) state.error = delta.error;
+  if (delta.finishReason) state.finishReason = delta.finishReason;
+  if (!delta.text) return;
+
+  if (state.firstTokenMs === null) state.firstTokenMs = Math.round(performance.now() - startedAt);
+  state.chunks += 1;
+  state.text += delta.text;
 }
 
 /** 浏览器直连第三方接口常被 CORS 拦截；统一走后端同源代理。 */
@@ -375,7 +458,7 @@ export async function runConnectivityTest(
   const result: TestResult = {
     ok: false,
     status: null,
-    url: built.url,
+    url: safeDisplayURL(built.url, config),
     latencyMs: 0,
     firstTokenMs: null,
     text: "",
@@ -385,7 +468,7 @@ export async function runConnectivityTest(
     error: built.error,
     networkError: false,
     headers: {},
-    body: built.body,
+    body: redactKey(built.body, config),
   };
   if (built.error) return result;
 
@@ -426,28 +509,30 @@ export async function runConnectivityTest(
 
     result.status = response.status;
     response.headers.forEach((value, key) => {
-      result.headers[key] = value;
+      result.headers[key] = safeHeaderValue(key, value, config);
     });
 
     if (!response.ok) {
       const text = await response.text();
-      result.raw = text;
+      result.raw = redactKey(text, config);
       const parsed = extractCompletion(config.format, safeParse(text));
-      result.error = parsed.error ?? `HTTP ${response.status} ${response.statusText}`.trim();
+      result.error = redactKey(parsed.error ?? `HTTP ${response.status} ${response.statusText}`.trim(), config);
       result.latencyMs = Math.round(performance.now() - startedAt);
       return result;
     }
 
-    if (!config.stream || !response.body) {
+    const geminiJSONInsteadOfStream = config.format === "gemini" && config.stream && response.headers.get("content-type")?.includes("application/json");
+    if (!config.stream || !response.body || geminiJSONInsteadOfStream) {
       const text = await response.text();
-      result.raw = text;
+      result.raw = redactKey(text, config);
       const payload = safeParse(text);
       if (payload === null) {
         result.error = "响应不是合法 JSON，请查看原始响应";
       } else {
         const parsed = extractCompletion(config.format, payload);
-        result.text = parsed.text;
-        result.error = parsed.error;
+        result.text = redactKey(parsed.text, config);
+        result.error = parsed.error ? redactKey(parsed.error, config) : geminiJSONInsteadOfStream ? "Gemini 流式接口返回了 JSON，预期为 SSE" : null;
+        result.finishReason = parsed.finishReason && redactKey(parsed.finishReason, config);
         result.usage = extractUsage(config.format, payload);
       }
       result.latencyMs = Math.round(performance.now() - startedAt);
@@ -477,23 +562,28 @@ export async function runConnectivityTest(
       const now = performance.now();
       if (now - lastPush > 90) {
         lastPush = now;
-        handlers.onText?.(state.text, state.chunks);
+        handlers.onText?.(redactKey(state.text, config), state.chunks);
       }
     }
 
-    result.text = state.text;
-    result.raw = state.raw;
+    consumeStreamChunk(config.format, buffer + decoder.decode() + "\n\n", state, startedAt);
+    result.text = redactKey(state.text, config);
+    result.raw = redactKey(state.raw, config);
+    result.finishReason = state.finishReason && redactKey(state.finishReason, config);
     result.chunks = state.chunks;
     result.usage = state.usage;
     result.firstTokenMs = state.firstTokenMs;
-    result.error = state.error ?? (state.text ? null : "流式响应未返回任何文本内容");
+    const streamError = state.error ?? (!state.text
+      ? `流式响应未返回任何文本内容${result.finishReason ? `（${result.finishReason}）` : ""}`
+      : config.format === "gemini" && !state.finishReason && !state.ended ? "Gemini 流式响应缺少结束原因，连接可能提前中断" : null);
+    result.error = streamError && redactKey(streamError, config);
     result.latencyMs = Math.round(performance.now() - startedAt);
     result.ok = result.error === null;
-    handlers.onText?.(state.text, state.chunks);
+    handlers.onText?.(redactKey(state.text, config), state.chunks);
     return result;
   } catch (error) {
     result.latencyMs = Math.round(performance.now() - startedAt);
-    result.error = error instanceof Error ? `读取响应失败：${error.message}` : "读取响应失败";
+    result.error = error instanceof Error ? `读取响应失败：${redactKey(error.message, config)}` : "读取响应失败";
     return result;
   } finally {
     window.clearTimeout(timer);
@@ -516,18 +606,20 @@ export interface ModelListResult {
 
 /** 拉取模型列表：OpenAI 走 GET /models，Anthropic 走 GET /v1/models。 */
 export async function fetchModelList(config: TargetConfig): Promise<ModelListResult> {
-  const built = buildRequest(config);
+  const built = buildRequest(config.format === "gemini" ? { ...config, model: "placeholder", stream: false } : config);
   if (built.error) return { models: [], error: built.error };
 
-  const url = built.url.replace(/\/(chat\/completions|messages)$/, "/models");
+  const url = config.format === "gemini" ? built.url.replace(/\/placeholder:generateContent(?=\?|$)/, "")
+    : built.url.replace(/\/(chat\/completions|messages)$/, "/models");
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), Math.max(1000, config.timeoutMs));
 
   try {
-    const response = await fetch(url, { method: "GET", headers: built.headers, signal: controller.signal });
+    const response = config.format === "gemini" ? await proxyFetch(url, "GET", built.headers, "", config.timeoutMs, controller.signal)
+      : await fetch(url, { method: "GET", headers: built.headers, signal: controller.signal });
     const text = await response.text();
     if (!response.ok) {
-      return { models: [], error: `HTTP ${response.status}：${text.slice(0, 200)}` };
+      return { models: [], error: `HTTP ${response.status}：${redactKey(text, config).slice(0, 200)}` };
     }
 
     const payload = safeParse(text);
@@ -544,7 +636,7 @@ export async function fetchModelList(config: TargetConfig): Promise<ModelListRes
         if (typeof item === "string") return item;
         if (typeof item === "object" && item !== null) {
           const record = item as Record<string, unknown>;
-          return String(record.id ?? record.name ?? "");
+          return redactKey(String(record.id ?? record.name ?? ""), config);
         }
         return "";
       })
