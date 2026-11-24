@@ -173,7 +173,24 @@ func (r *Runner) Start(createdBy string, s suite.Suite, target suite.Target, pre
 // StartWithCases 创建任务并加入队列；并发任务固定为 1，后续任务显示 queued。
 // preset 决定默认跑哪一组用例（空 = 全测）；caseIDs 非空时只跑显式用例并自动带上闸门；
 // overrides 为用例级自定义（skip=不测试 / exempt=手动豁免），键不存在的用例或非法取值直接报错。
-func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Target, preset suite.Group, channel string, declarations map[string]bool, overrides map[string]string, caseIDs []string) (Run, error) {
+func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Target, preset suite.Group, channel string, declarations map[string]bool, overrides map[string]string, caseIDs []string, sources ...string) (Run, error) {
+	var source Run
+	if len(sources) > 0 && sources[0] != "" {
+		if err := r.db.Select("id", "status", "suite", "model").First(&source, "id = ?", sources[0]).Error; err != nil {
+			return Run{}, service.DBError(err)
+		}
+		switch source.Status {
+		case runSucceeded, runFailed, runAborted:
+		default:
+			return Run{}, service.Problem(409, "原任务结束后才能复测")
+		}
+	}
+	if !standardAcceptsModel(s.ID, target.Model, source) {
+		return Run{}, service.Problem(400, "模型与所选准入标准不兼容，请核对标准")
+	}
+	if (caseIDs != nil || source.ID != "") && len(caseIDs) == 0 {
+		return Run{}, service.Problem(400, "至少选择一个用例")
+	}
 	selected := s.Select(preset)
 	if len(caseIDs) > 0 {
 		var ok bool
@@ -212,8 +229,38 @@ func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Ta
 			levelOf[cfg.CaseID] = cfg.Level
 		}
 	}
+	if source.ID != "" {
+		// 复测按已确认的表单配置，原任务的快照由表单带入。
+		merged = map[string]string{}
+		if source.Suite == s.ID {
+			var original []CaseResult
+			if err := r.db.Select("case_id", "level").Where("run_id = ?", source.ID).Find(&original).Error; err != nil {
+				return Run{}, err
+			}
+			for _, row := range original {
+				if row.Level != "" {
+					levelOf[row.CaseID] = row.Level
+				}
+			}
+		}
+	}
 	for id, mode := range overrides {
 		merged[id] = mode
+	}
+	if source.ID != "" {
+		runnable := false
+		for _, c := range selected {
+			if c.Group == suite.GroupGate {
+				delete(merged, c.ID)
+				continue
+			}
+			if merged[c.ID] == "" && (c.Capability == "" || declarations[c.Capability]) && c.ID != "M-51" && c.ID != "M-52" {
+				runnable = true
+			}
+		}
+		if !runnable {
+			return Run{}, service.Problem(400, "请选择至少一个实际执行的非闸门用例")
+		}
 	}
 	// 未显式指定 case_ids 的常规整组测试默认跳过可选/昂贵用例；
 	// 显式选择时不受影响，管理员已配置的 skip/exempt 也优先保留。
@@ -227,7 +274,7 @@ func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Ta
 		}
 	}
 	// 显式勾选用例时，勾选即视为要求验证该能力，自动声明对应能力。
-	if len(caseIDs) > 0 {
+	if len(caseIDs) > 0 && source.ID == "" {
 		for _, c := range selected {
 			if c.Capability != "" {
 				declarations[c.Capability] = true
@@ -244,7 +291,7 @@ func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Ta
 		}
 	}
 	run := Run{
-		ID: newRunID(), CreatedBy: createdBy, Suite: s.ID, SuiteName: s.Name,
+		ID: newRunID(), SourceRunID: source.ID, CreatedBy: createdBy, Suite: s.ID, SuiteName: s.Name,
 		BaseURL: target.BaseURL, PrimaryDomain: primaryDomain(target.BaseURL), APIKey: target.APIKey, Model: target.Model, Channel: channel,
 		Preset: string(preset), Declarations: string(declJSON), CaseOverrides: string(ovrJSON), CaseIDs: customIDs, Status: runQueued,
 		MediaToken: newRunID(), TotalCases: len(selected), CreatedAt: time.Now(),
@@ -494,7 +541,7 @@ func (r *Runner) loop(ctx context.Context, runID string) {
 		status = runFailed
 	}
 	// 未通过原因已由 verdict 与缺陷清单表达，不再重复写入说明行。
-	r.finish(runID, status, verdict, "")
+	r.finish(runID, status, retestVerdict(run, verdict), "")
 }
 
 // markPaused 持久化暂停终态；短暂 SQLite 锁冲突时重试，避免任务永远停在 pausing。

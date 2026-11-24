@@ -15,6 +15,8 @@ const Watermark = "niceaigc.cn"
 
 // report 是导出文档结构（JSON 即此结构的序列化）。
 type report struct {
+	SourceRunID  string          `json:"source_run_id,omitempty"`
+	RetestScope  string          `json:"retest_scope,omitempty"`
 	Watermark    string          `json:"watermark"`
 	Masked       bool            `json:"masked"`
 	Brief        bool            `json:"brief,omitempty"` // 精简版：无请求/响应原文
@@ -123,6 +125,9 @@ func scoreRun(run *Run, rows []CaseResult) {
 	}
 	run.PassRate = float64(passed) / float64(assessed) * 100
 	run.Grade = gradeForRate(run.PassRate)
+	if run.SourceRunID != "" {
+		run.Grade = "—"
+	}
 }
 
 // buildSummary 从用例行统计摘要。
@@ -356,6 +361,15 @@ func enrichEvidence(raw string, baseURL string, masked bool) json.RawMessage {
 }
 
 // buildReport 装配单任务导出；channel 非空时覆盖任务上的渠道名。
+const retestScopeNote = "结果仅适用于本次复测范围，不代表整套准入通过"
+
+func retestVerdict(run Run, verdict string) string {
+	if run.SourceRunID != "" && verdict != "" && verdict != "无效" {
+		return "本次复测范围 · " + verdict
+	}
+	return verdict
+}
+
 func (m *Module) buildReport(run Run, rows []CaseResult, masked bool, channel string, brief ...bool) report {
 	presetName := m.presetName(run.Suite, run.Preset)
 	if run.Preset == "" && run.LegacyTier != "" {
@@ -379,6 +393,11 @@ func (m *Module) buildReport(run Run, rows []CaseResult, masked bool, channel st
 			CreatedBy:  run.CreatedBy,
 			Timezone:   "Asia/Shanghai (UTC+08:00)",
 		},
+	}
+	if run.SourceRunID != "" {
+		rep.SourceRunID = run.SourceRunID
+		rep.RetestScope = retestScopeNote
+		rep.Environment.PresetName = "本次复测范围"
 	}
 	if rep.Environment.Channel == "" {
 		rep.Environment.Channel = run.Channel
@@ -409,6 +428,9 @@ func (m *Module) buildReport(run Run, rows []CaseResult, masked bool, channel st
 	} else {
 		rep.Grade = "—"
 	}
+	if rep.RetestScope != "" {
+		rep.Grade = "—"
+	}
 	return rep
 }
 
@@ -426,8 +448,13 @@ func (m *Module) buildMergedReport(runs []Run, rowsByID map[string][]CaseResult,
 			}
 		}
 	}
+	rep.SourceRunID = ""
+	rep.RetestScope = ""
 	rep.Merged = []mergedRun{}
 	for _, run := range runs {
+		if run.SourceRunID != "" {
+			rep.RetestScope = "合并报告含复测结果，按报告所列范围解读"
+		}
 		item := mergedRun{ID: run.ID, Preset: run.Preset, PresetName: m.presetName(run.Suite, run.Preset), Verdict: run.Verdict}
 		if run.FinishedAt != nil {
 			item.FinishedAt = run.FinishedAt.In(reportLocation).Format(time.RFC3339)
@@ -437,6 +464,11 @@ func (m *Module) buildMergedReport(runs []Run, rowsByID map[string][]CaseResult,
 	byKey := map[string]CaseResult{}
 	for _, run := range runs {
 		for _, row := range rowsByID[run.ID] {
+			if run.SourceRunID != "" && row.Status != suite.StatusPassed && row.Status != suite.StatusFailed {
+				if prior, exists := byKey[row.CaseID]; exists && (prior.Status == suite.StatusPassed || prior.Status == suite.StatusFailed) {
+					continue
+				}
+			}
 			byKey[row.CaseID] = row
 		}
 	}
@@ -465,6 +497,10 @@ func (m *Module) buildMergedReport(runs []Run, rowsByID map[string][]CaseResult,
 		rep.Grade = "—"
 	}
 	rep.Verdict = mergedVerdict(rep.Cases)
+	if rep.RetestScope != "" {
+		rep.Grade = "—"
+		rep.Environment.PresetName = "合并结果范围"
+	}
 	return rep
 }
 
@@ -651,6 +687,13 @@ func renderMarkdown(rep report) string {
 		fmt.Fprintf(&b, "本报告合并自 %d 次测试：\n\n| 任务 | 范围 | 完成时间 | 结论 |\n|---|---|---|---|\n", len(rep.Merged))
 		for _, item := range rep.Merged {
 			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", item.ID, item.PresetName, item.FinishedAt, item.Verdict)
+		}
+		b.WriteString("\n")
+	}
+	if rep.RetestScope != "" {
+		fmt.Fprintf(&b, "\n> %s\n", rep.RetestScope)
+		if rep.SourceRunID != "" {
+			fmt.Fprintf(&b, "> 原任务 ID：%s\n", rep.SourceRunID)
 		}
 		b.WriteString("\n")
 	}

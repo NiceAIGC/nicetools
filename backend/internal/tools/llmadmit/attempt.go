@@ -238,6 +238,10 @@ func (r *Runner) applyAttempt(attempt CaseAttempt) {
 }
 
 func (r *Runner) recomputeRun(runID string) {
+	run, err := r.loadRun(runID)
+	if err != nil {
+		return
+	}
 	var rows []CaseResult
 	if err := r.db.Where("run_id = ?", runID).Find(&rows).Error; err != nil {
 		return
@@ -255,7 +259,7 @@ func (r *Runner) recomputeRun(runID string) {
 	}
 	now := time.Now()
 	r.db.Model(&Run{}).Where("id = ?", runID).Updates(map[string]any{
-		"status": status, "verdict": verdict, "finished_at": &now, "stop_reason": "",
+		"status": status, "verdict": retestVerdict(run, verdict), "finished_at": &now, "stop_reason": "",
 	})
 }
 

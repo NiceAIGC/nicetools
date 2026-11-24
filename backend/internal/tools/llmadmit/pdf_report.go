@@ -96,6 +96,12 @@ func (w *pdfWriter) hero(rep report) {
 		scope += " ｜ 任务备注：" + rep.Environment.TaskNote
 	}
 	w.paragraphAt(pdfMargin, 365, scope, 8.2, 12, colorMuted)
+	if rep.RetestScope != "" {
+		w.paragraphAt(pdfMargin, 365, rep.RetestScope, 8.2, 12, colorMuted)
+	}
+	if rep.SourceRunID != "" {
+		w.paragraphAt(pdfMargin, 365, "原任务 ID："+rep.SourceRunID, 8.2, 12, colorMuted)
+	}
 	when := fmt.Sprintf("测试时间：%s ~ %s ｜ 用时 %s", stampText(rep.Environment.StartedAt), stampText(rep.Environment.EndedAt), durationText(rep.Environment.StartedAt, rep.Environment.EndedAt))
 	w.paragraphAt(pdfMargin, 365, when, 8.2, 12, colorMuted)
 	if top+94 > w.y {

@@ -150,7 +150,7 @@ func (m *Module) runsByDomain() ([]domainGroup, error) {
 			}
 		}
 		terminal := run.Status == runSucceeded || run.Status == runFailed || run.Status == runAborted
-		if terminal && (g.LastCompleted == nil || (run.FinishedAt != nil && (g.LastCompleted.FinishedAt == nil || run.FinishedAt.After(*g.LastCompleted.FinishedAt)))) {
+		if terminal && run.SourceRunID == "" && (g.LastCompleted == nil || (run.FinishedAt != nil && (g.LastCompleted.FinishedAt == nil || run.FinishedAt.After(*g.LastCompleted.FinishedAt)))) {
 			copy := run
 			g.LastCompleted = &copy
 		}

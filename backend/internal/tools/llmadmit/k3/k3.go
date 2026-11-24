@@ -87,6 +87,9 @@ func Suite() suite.Suite {
 
 // chat 是带重试的常规请求（§8.1：429/5xx 最多重试 2 次）。
 func chat(c *suite.CaseCtx, body map[string]any) (suite.CallResult, int) {
+	if c.CompareChat != nil {
+		return c.CompareChat(body), 0
+	}
 	return suite.CallWithRetry(c, func() suite.CallResult {
 		return c.Client.Chat(c, c.Target, body, suite.TimeoutNormal)
 	})

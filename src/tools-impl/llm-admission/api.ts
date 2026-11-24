@@ -33,7 +33,9 @@ export interface Run {
   channel: string;
   preset: string;
   declarations: string;
+  case_overrides: string;
   case_ids?: string;
+  source_run_id?: string;
   status: "queued" | "running" | "pausing" | "paused" | "succeeded" | "failed" | "aborted";
   verdict: string;
   stop_reason?: string;
@@ -73,6 +75,8 @@ export interface DomainGroup {
   failed_by_level: Record<string, number>;
   runs: Run[];
 }
+
+export type BatchRetest = {run: Run; ids: string[]; mode: "failed" | "selected" | "complete"};
 
 export interface CaseRow {
   id: number;
@@ -148,6 +152,8 @@ export interface CreateInput {
   declarations: Record<string, boolean>;
   case_overrides: Record<string, "skip" | "exempt">;
   case_ids?: string[];
+  source_run_id?: string;
+  confirm_model_alias?: boolean;
   task_note?: string;
   domain_note?: string;
   domain_note_dirty?: boolean;
@@ -213,3 +219,45 @@ export function exportRun(id: string, type: ExportType, format: ExportFormat, de
 export function exportMerged(ids: string[], type: ExportType, format: ExportFormat, detail: ExportDetail, channel?: string, name?: string, watermark = true) {
   window.open(exportUrl(`/api/tools/${ID}/export/merged?ids=${ids.join(",")}`, type, format, detail, channel, name, watermark), "_blank");
 }
+
+export type ComparisonSample = {
+  http: number;
+  error?: string;
+  envelope: boolean;
+  content_present: boolean;
+  finish?: string;
+  json_valid?: boolean;
+  expected_fields?: boolean;
+  prompt?: number;
+  completion?: number;
+  total?: number;
+};
+
+export type OfficialComparisonResult = {
+  id: number;
+  status: string;
+  started_at: string;
+  supplier: ComparisonSample;
+  official: ComparisonSample;
+  differences: string[];
+  request_sha256: string;
+};
+
+export type ComparisonPlan = {
+  eligible: boolean;
+  configured: boolean;
+  reason?: string;
+  case_name: string;
+  supplier_model: string;
+  official_model?: string;
+  latest?: OfficialComparisonResult;
+};
+
+const comparisonPath = (runID: string, caseID: string) =>
+  `/runs/${encodeURIComponent(runID)}/cases/${encodeURIComponent(caseID)}/official-comparison`;
+
+export const getOfficialComparison = (runID: string, caseID: string) =>
+  toolApi<ComparisonPlan>(ID, comparisonPath(runID, caseID));
+
+export const startOfficialComparison = (runID: string, caseID: string) =>
+  toolApi<OfficialComparisonResult>(ID, comparisonPath(runID, caseID), json("POST", { confirm: true }));

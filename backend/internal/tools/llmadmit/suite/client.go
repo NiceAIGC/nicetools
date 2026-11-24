@@ -257,6 +257,12 @@ type Client struct {
 	OnRequest func()
 }
 
+func NewNoRedirectClient() *Client {
+	c := NewClient()
+	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
 func NewClient() *Client {
 	return &Client{http: &http.Client{
 		Transport: &http.Transport{

@@ -16,6 +16,7 @@ type RunProgress struct {
 
 // Run 是一次准入测试任务。APIKey 只进不出（json:"-"），导出报告一律脱敏。
 type Run struct {
+	SourceRunID   string `gorm:"index" json:"source_run_id,omitempty"`
 	ID            string `gorm:"primaryKey" json:"id"`
 	CreatedBy     string `gorm:"index" json:"created_by"`
 	Suite         string `json:"suite"`

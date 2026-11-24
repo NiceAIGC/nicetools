@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -22,12 +23,14 @@ import (
 
 // Suites 是准入标准注册表；新增标准在此加一行。
 func Suites() []suite.Suite {
-	return []suite.Suite{k3.Suite()}
+	return []suite.Suite{k3.Suite(), k3.ProSuite(), k3.ProV2Suite()}
 }
 
 type Module struct {
-	runner *Runner
-	db     *gorm.DB
+	officialKey       string
+	activeComparisons sync.Map
+	runner            *Runner
+	db                *gorm.DB
 }
 
 func New() *Module { return &Module{} }
@@ -35,7 +38,7 @@ func New() *Module { return &Module{} }
 func (m *Module) ID() string { return "llm-admission" }
 
 func (m *Module) Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&Run{}, &CaseResult{}, &CaseCfg{}, &CaseAttempt{}, &Setting{}, &DomainNote{}); err != nil {
+	if err := db.AutoMigrate(&Run{}, &CaseResult{}, &CaseCfg{}, &CaseAttempt{}, &Setting{}, &DomainNote{}, &officialComparison{}); err != nil {
 		return err
 	}
 	return backfillPrimaryDomains(db)
@@ -43,6 +46,7 @@ func (m *Module) Migrate(db *gorm.DB) error {
 
 func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	m.db = d.DB
+	m.officialKey = d.Config.KimiOfficialAPIKey
 	m.runner = NewRunner(d.DB, d.Service, Suites(), d.Config.PublicOrigin)
 	if n := m.readConcurrency(); n > 0 {
 		m.runner.SetConcurrency(n)
@@ -58,6 +62,8 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	read.GET("/domains/profile", m.domainProfile)
 	read.GET("/runs/:rid", m.runDetail)
 	read.GET("/runs/:rid/cases/:cid/evidence", m.caseEvidence)
+	read.GET("/runs/:rid/cases/:cid/official-comparison", m.getComparison)
+	write.POST("/runs/:rid/cases/:cid/official-comparison", m.startComparison)
 	read.GET("/runs/:rid/attempts", m.caseAttempts)
 	read.GET("/runs/:rid/export/custom", m.exportCustom)
 	read.GET("/runs/:rid/export", m.export)
@@ -84,7 +90,7 @@ func (m *Module) suites(c *gin.Context) {
 // requireAdminUser 要求登录且为管理员（后台配置接口用）。
 func (m *Module) requireAdminUser(c *gin.Context) bool {
 	user := module.CurrentUser(c)
-	if user == nil || user.Role != "admin" {
+	if user == nil || user.Disabled || user.Role != "admin" {
 		module.Fail(c, service.Problem(403, "需要管理员权限"))
 		return false
 	}
@@ -421,18 +427,20 @@ func normalizeBaseURL(raw string) string {
 }
 
 type createInput struct {
-	BaseURL         string            `json:"base_url"`
-	APIKey          string            `json:"api_key"`
-	Model           string            `json:"model"`
-	Channel         string            `json:"channel"`
-	TaskNote        string            `json:"task_note"`
-	DomainNote      string            `json:"domain_note"`
-	DomainNoteDirty bool              `json:"domain_note_dirty"`
-	Suite           string            `json:"suite"`
-	Preset          string            `json:"preset"`
-	Declarations    map[string]bool   `json:"declarations"`
-	Overrides       map[string]string `json:"case_overrides"`
-	CaseIDs         []string          `json:"case_ids"`
+	ConfirmModelAlias bool              `json:"confirm_model_alias"`
+	SourceRunID       string            `json:"source_run_id"`
+	BaseURL           string            `json:"base_url"`
+	APIKey            string            `json:"api_key"`
+	Model             string            `json:"model"`
+	Channel           string            `json:"channel"`
+	TaskNote          string            `json:"task_note"`
+	DomainNote        string            `json:"domain_note"`
+	DomainNoteDirty   bool              `json:"domain_note_dirty"`
+	Suite             string            `json:"suite"`
+	Preset            string            `json:"preset"`
+	Declarations      map[string]bool   `json:"declarations"`
+	Overrides         map[string]string `json:"case_overrides"`
+	CaseIDs           []string          `json:"case_ids"`
 }
 
 func (m *Module) create(c *gin.Context) {
@@ -442,6 +450,7 @@ func (m *Module) create(c *gin.Context) {
 		return
 	}
 	input.BaseURL = normalizeBaseURL(input.BaseURL)
+	input.Model = strings.TrimSpace(input.Model)
 	u, err := url.Parse(input.BaseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		module.Fail(c, service.Problem(400, "网关地址须为 http(s) URL"))
@@ -465,6 +474,14 @@ func (m *Module) create(c *gin.Context) {
 	}
 	if strings.TrimSpace(input.Model) == "" {
 		input.Model = chosen.DefaultModel
+	}
+	if input.Suite == "k3-v1" && !strings.EqualFold(input.Model, "kimi-k3") && !input.ConfirmModelAlias {
+		var source Run
+		if input.SourceRunID == "" || m.db.Select("id", "suite", "model").First(&source, "id = ?", input.SourceRunID).Error != nil ||
+			source.Suite != input.Suite || source.Model != input.Model {
+			module.Fail(c, service.Problem(400, "请确认自定义模型名是 K3 路由别名，或选择对应的准入标准"))
+			return
+		}
 	}
 	if !service.Bounded(input.Model, 64) || !service.Bounded(input.Channel, 64) {
 		module.Fail(c, service.Problem(400, "模型或渠道名称过长"))
@@ -498,7 +515,7 @@ func (m *Module) create(c *gin.Context) {
 	if user := module.CurrentUser(c); user != nil {
 		actor = user.Username
 	}
-	run, err := m.runner.StartWithCases(actor, chosen, suite.Target{BaseURL: input.BaseURL, APIKey: input.APIKey, Model: input.Model}, preset, input.Channel, declarations, input.Overrides, input.CaseIDs)
+	run, err := m.runner.StartWithCases(actor, chosen, suite.Target{BaseURL: input.BaseURL, APIKey: input.APIKey, Model: input.Model}, preset, input.Channel, declarations, input.Overrides, input.CaseIDs, input.SourceRunID)
 	if err != nil {
 		module.Fail(c, err)
 		return
@@ -566,13 +583,16 @@ func (m *Module) exportCustom(c *gin.Context) {
 		return
 	}
 	rep := m.buildReport(run, rows, c.DefaultQuery("type", "full") == "masked", c.Query("channel"), c.Query("detail") == "brief")
-	rep.Verdict = reportVerdict(rows)
+	rep.Verdict = retestVerdict(run, reportVerdict(rows))
 	rep.Summary = buildSummary(rows)
 	_, assessed, rate := compliance(rep.Summary)
 	if assessed > 0 {
 		rep.PassRate, rep.Grade = rate, gradeForRate(rate)
 	} else {
 		rep.PassRate, rep.Grade = 0, "—"
+	}
+	if rep.RetestScope != "" {
+		rep.Grade = "—"
 	}
 	m.respondReport(c, rep, reportBase(run, "llmadmit-custom"))
 }

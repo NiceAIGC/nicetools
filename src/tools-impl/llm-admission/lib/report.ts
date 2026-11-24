@@ -121,6 +121,7 @@ export function rangeSummary(run: Run, suite: SuiteInfo) {
   let cases: SuiteCase[];
   if (run.case_ids) {
     const ids = new Set(run.case_ids.split(",").filter(Boolean));
+    if (run.source_run_id) for (const cs of suite.cases) if (cs.group === "gate") ids.add(cs.id);
     cases = suite.cases.filter((c) => ids.has(c.id));
   } else if (run.preset === "video") {
     cases = suite.cases.filter((c) => c.group === "gate" || c.capability === "video");
@@ -142,7 +143,7 @@ export function groupStatus(group: DomainGroup): string {
   if (statuses.has("running") || statuses.has("pausing")) return "running";
   if (statuses.has("queued")) return "queued";
   if (statuses.has("paused")) return "paused";
-  return group.last_completed?.status || "queued";
+  return group.last_completed?.status || group.runs[0]?.status || "queued";
 }
 
 export function groupVerdict(group: DomainGroup): string {
