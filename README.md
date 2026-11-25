@@ -46,6 +46,8 @@ HeroUI 没有的控件（如取色器）用原生元素兜底，并在代码注�
 
 ## 本地开发
 
+继续开发或交接时，先查看 [开发交接与 Issues 约定](DEVELOPMENT.md)。
+
 先生成前端产物，再启动 Go API。数据库默认写入 `backend/data/nicetools.db`。
 
 ```bash
