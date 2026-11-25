@@ -31,6 +31,7 @@ import {
 
 // 目标信息本地保存（含密钥，仅存本机浏览器），刷新/重开不丢。
 const TARGET_KEY = "llm-admission:target";
+const LEGACY_PRO_SUITE = "k3.1-pro-v1";
 
 interface SavedTarget {
   base_url: string;
@@ -135,9 +136,10 @@ export default function LlmAdmission() {
     listSuites()
       .then((list) => {
         setSuites(list);
-        if (list[0]) {
-          setSuiteId(([...list].reverse().find((item) => item.default_model === savedTarget.model.trim()) ?? list[0]).id);
-          setModel((m) => m || list[0].default_model);
+        const current = list.filter((item) => item.id !== LEGACY_PRO_SUITE);
+        if (current[0]) {
+          setSuiteId(([...current].reverse().find((item) => item.default_model === savedTarget.model.trim()) ?? current[0]).id);
+          setModel((m) => m || current[0].default_model);
         }
       })
       .catch((e) => addToast({ title: e.message, color: "danger" }))
@@ -174,7 +176,11 @@ export default function LlmAdmission() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const suite = suites.find((s) => s.id === suiteId) ?? suites[0];
+  const legacyRetest = batch?.run.suite === LEGACY_PRO_SUITE;
+  const standardChoices = suites.filter((item) => legacyRetest || item.id !== LEGACY_PRO_SUITE);
+  const suite = standardChoices.find((s) => s.id === suiteId)
+    ?? [...standardChoices].reverse().find((s) => s.default_model === model.trim())
+    ?? standardChoices[0];
   const normalizedModel = model.trim().toLowerCase();
   const historicMatch = !!batch && batch.run.suite === suite?.id && batch.run.model === model.trim();
   const requiresAlias = suite?.id === "k3-v1" && !!normalizedModel && normalizedModel !== "kimi-k3" && !historicMatch;
@@ -250,8 +256,8 @@ export default function LlmAdmission() {
 
   const changeModel = (value: string) => {
     setModel(value);
-    if (batch && batch.run.model === value.trim() && batch.run.suite === suite?.id) return;
-    const matched = [...suites].reverse().find((candidate) => candidate.default_model === value.trim());
+    if (legacyRetest || (batch && batch.run.model === value.trim() && batch.run.suite === suite?.id)) return;
+    const matched = [...standardChoices].reverse().find((candidate) => candidate.default_model === value.trim());
     if (!matched || matched.id === suite?.id) return;
     setSuiteId(matched.id);
     if (batch) {
@@ -453,8 +459,8 @@ export default function LlmAdmission() {
                     {knownModels.map((item) => <option key={item.name} value={item.name}>{`${item.name}（${item.count} 次）`}</option>)}
                   </datalist>
                 </div>
-                <Select label="测试标准" description={batch && model === batch.run.model && suite.id === batch.run.suite ? "历史复测沿用原任务标准，可手动更换" : undefined} selectedKeys={[suite.id]} onChange={(e) => {
-                  const next = suites.find((s) => s.id === e.target.value);
+                <Select label="测试标准" description={legacyRetest ? "复测沿用原任务的 v1 标准" : batch && model === batch.run.model && suite.id === batch.run.suite ? "历史复测沿用原任务标准，可手动更换" : undefined} isDisabled={legacyRetest} selectedKeys={[suite.id]} onChange={(e) => {
+                  const next = standardChoices.find((s) => s.id === e.target.value);
                   if (!next) return;
                   setSuiteId(next.id);
                   setModel(next.default_model);
@@ -466,7 +472,7 @@ export default function LlmAdmission() {
                     setUnavailable([]);
                   }
                 }}>
-                  {suites.map((s) => <SelectItem key={s.id}>{s.name}</SelectItem>)}
+                  {standardChoices.map((s) => <SelectItem key={s.id}>{s.name}</SelectItem>)}
                 </Select>
                 <Select label="测试范围" selectedKeys={[preset || "all"]} onChange={(e) => changePreset(e.target.value === "all" ? "" : e.target.value)}>
                   {suite.presets.map((p) => <SelectItem key={p.key || "all"} description={p.hint}>{p.label}</SelectItem>)}

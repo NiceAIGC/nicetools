@@ -193,6 +193,7 @@ export default function RunDetailDrawer({
                       任务 ID：<span className="select-all font-mono text-default-500">{detail.run.id}</span> · {displayTime(detail.run.created_at)} · {detail.run.done_cases}/{detail.run.total_cases} 项
                     </p>
                   )}
+                  {detail && <p className="mt-1 break-words text-xs text-default-500">测试标准 {detail.run.suite_name || detail.run.suite}</p>}
                   {detail?.run.source_run_id && <p className="mt-1 text-xs text-default-600">原任务 {detail.run.source_run_id} · 结果仅适用于本次复测范围</p>}
                   {detail?.run.task_note && <p className="mt-1 text-xs text-warning">任务备注：{detail.run.task_note}</p>}
                 </div>
