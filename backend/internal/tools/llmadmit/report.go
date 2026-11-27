@@ -41,18 +41,22 @@ type summary struct {
 	Failed        int            `json:"failed"`
 	Exempt        int            `json:"exempt"`
 	Skipped       int            `json:"skipped"`
+	Observation   int            `json:"observation,omitempty"`
+	Inconclusive  int            `json:"inconclusive,omitempty"`
 	FailedByLevel map[string]int `json:"failed_by_level"`
 	Groups        []groupSummary `json:"groups"`
 }
 
 type groupSummary struct {
-	Group   string `json:"group"`
-	Label   string `json:"label"`
-	Total   int    `json:"total"`
-	Passed  int    `json:"passed"`
-	Failed  int    `json:"failed"`
-	Exempt  int    `json:"exempt"`
-	Skipped int    `json:"skipped"`
+	Group        string `json:"group"`
+	Label        string `json:"label"`
+	Total        int    `json:"total"`
+	Passed       int    `json:"passed"`
+	Failed       int    `json:"failed"`
+	Exempt       int    `json:"exempt"`
+	Skipped      int    `json:"skipped"`
+	Observation  int    `json:"observation,omitempty"`
+	Inconclusive int    `json:"inconclusive,omitempty"`
 }
 
 // groupOrder 是分组展示顺序；未登记分组按字典序追加在后。
@@ -163,6 +167,14 @@ func buildSummary(rows []CaseResult) summary {
 		case suite.StatusSkipped:
 			s.Skipped++
 			gs.Skipped++
+			switch diagnosticAssessment(row.Status, []byte(row.Metrics)) {
+			case "observation":
+				s.Observation++
+				gs.Observation++
+			case "inconclusive":
+				s.Inconclusive++
+				gs.Inconclusive++
+			}
 		}
 	}
 	for _, g := range groupOrder {
@@ -309,15 +321,21 @@ func normalizeLevel(level string) string {
 	return level
 }
 
-// verdictText 按级别统计未通过项；全部通过时为「0 项未通过」。
 func diagnosticInconclusive(status string, metrics []byte) bool {
+	return diagnosticAssessment(status, metrics) == "inconclusive"
+}
+
+func diagnosticAssessment(status string, metrics []byte) string {
 	if status != suite.StatusSkipped || len(metrics) == 0 {
-		return false
+		return ""
 	}
 	var marker struct {
 		Assessment string `json:"assessment"`
 	}
-	return json.Unmarshal(metrics, &marker) == nil && marker.Assessment == "inconclusive"
+	if json.Unmarshal(metrics, &marker) != nil {
+		return ""
+	}
+	return marker.Assessment
 }
 
 func annotateInconclusive(verdict string, count int) string {
@@ -327,6 +345,7 @@ func annotateInconclusive(verdict string, count int) string {
 	return fmt.Sprintf("%s · %d 项证据不足", verdict, count)
 }
 
+// verdictText 按级别统计未通过项。
 func verdictText(counts map[string]int) string {
 	total := 0
 	for _, n := range counts {
@@ -513,7 +532,7 @@ func (m *Module) buildMergedReport(runs []Run, rowsByID map[string][]CaseResult,
 	} else {
 		rep.Grade = "—"
 	}
-	rep.Verdict = mergedVerdict(rep.Cases)
+	rep.Verdict = summaryVerdict(rep.Summary)
 	if rep.RetestScope != "" {
 		rep.Grade = "—"
 		rep.Environment.PresetName = "合并结果范围"
@@ -547,18 +566,22 @@ func (m *Module) presetName(suiteID, preset string) string {
 	return preset
 }
 
-// mergedVerdict 重算合并视图裁决：按级别统计未通过项。
-func mergedVerdict(cases []caseRow) string {
-	counts := map[string]int{}
-	inconclusive := 0
-	for _, c := range cases {
-		if c.Status == suite.StatusFailed {
-			counts[normalizeLevel(c.Level)]++
-		} else if diagnosticInconclusive(c.Status, c.Metrics) {
-			inconclusive++
-		}
+func summaryVerdict(s summary) string {
+	return annotateInconclusive(verdictText(s.FailedByLevel), s.Inconclusive)
+}
+
+func (s summary) diagnosticCounts() string {
+	if s.Observation == 0 && s.Inconclusive == 0 {
+		return ""
 	}
-	return annotateInconclusive(verdictText(counts), inconclusive)
+	return fmt.Sprintf("观察 %d · 证据不足 %d", s.Observation, s.Inconclusive)
+}
+
+func optionalReportJSON(raw string) json.RawMessage {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return json.RawMessage(raw)
 }
 
 // reportRows 把用例行转为导出结构；masked 时脱敏。
@@ -589,7 +612,7 @@ func reportRows(rows []CaseResult, baseURL string, masked bool, docs map[string]
 			Status: row.Status, Summary: row.Summary, HTTPStatus: row.HTTPStatus,
 			RequestID: row.RequestID, DurationMs: row.DurationMs, Retries: row.Retries,
 			Doc:     docs[row.CaseID],
-			Metrics: json.RawMessage(row.Metrics), Defects: json.RawMessage(row.Defects),
+			Metrics: optionalReportJSON(row.Metrics), Defects: optionalReportJSON(row.Defects),
 			EvidenceSHA: row.EvidenceSHA,
 		}
 		// 证据原文（含 curl 示例）只进「详细且未脱敏」的报告；
@@ -758,7 +781,10 @@ func renderSummaryMD(b *strings.Builder, rep report) {
 	b.WriteString("## 摘要\n\n")
 	s := rep.Summary
 	fmt.Fprintf(b, "共 **%d** 项：✅ 通过 %d · ❌ 失败 %d · ⏭ 能力跳过 %d · ⏭ 手动跳过 %d\n\n",
-		s.Total, s.Passed, s.Failed, s.Exempt, s.Skipped)
+		s.Total, s.Passed, s.Failed, s.Exempt, s.Skipped-s.Observation-s.Inconclusive)
+	if diagnostics := s.diagnosticCounts(); diagnostics != "" {
+		fmt.Fprintf(b, "%s\n\n", diagnostics)
+	}
 	if len(s.FailedByLevel) > 0 {
 		b.WriteString("未通过级别分布：")
 		for _, level := range []string{"P0", "P1", "P2", "P3"} {
@@ -768,7 +794,11 @@ func renderSummaryMD(b *strings.Builder, rep report) {
 		}
 		b.WriteString("\n\n")
 	}
-	b.WriteString("| 分组 | 用例数 | 通过 | 失败 | 能力跳过 | 手动跳过 |\n|---|---|---|---|---|---|\n")
+	skipLabel := "手动跳过"
+	if s.diagnosticCounts() != "" {
+		skipLabel = "跳过（含观察、证据不足）"
+	}
+	fmt.Fprintf(b, "| 分组 | 用例数 | 通过 | 失败 | 能力跳过 | %s |\n|---|---|---|---|---|---|\n", skipLabel)
 	for _, g := range s.Groups {
 		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d |\n", g.Label, g.Total, g.Passed, g.Failed, g.Exempt, g.Skipped)
 	}

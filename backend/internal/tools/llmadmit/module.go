@@ -577,34 +577,21 @@ func (m *Module) exportCustom(c *gin.Context) {
 		return
 	}
 	sources := m.customExportSources(c.Query("sources"))
-	rows, err := m.customExportRows(run.ID, sources)
+	var caseIDs []string
+	if raw, ok := c.GetQuery("case_ids"); ok {
+		caseIDs = strings.Split(raw, ",")
+	}
+	rows, err := m.customExportRows(run.ID, sources, caseIDs)
 	if err != nil {
 		module.Fail(c, err)
 		return
 	}
 	rep := m.buildReport(run, rows, c.DefaultQuery("type", "full") == "masked", c.Query("channel"), c.Query("detail") == "brief")
-	rep.Verdict = retestVerdict(run, reportVerdict(rows))
-	rep.Summary = buildSummary(rows)
-	_, assessed, rate := compliance(rep.Summary)
-	if assessed > 0 {
-		rep.PassRate, rep.Grade = rate, gradeForRate(rate)
-	} else {
-		rep.PassRate, rep.Grade = 0, "—"
-	}
-	if rep.RetestScope != "" {
-		rep.Grade = "—"
+	rep.Verdict = retestVerdict(run, summaryVerdict(rep.Summary))
+	if caseIDs != nil {
+		rep.Environment.PresetName = "按细则导出（" + strconv.Itoa(rep.Summary.Total) + " 项）"
 	}
 	m.respondReport(c, rep, reportBase(run, "llmadmit-custom"))
-}
-
-func reportVerdict(rows []CaseResult) string {
-	counts := map[string]int{}
-	for _, row := range rows {
-		if row.Status == suite.StatusFailed {
-			counts[normalizeLevel(row.Level)]++
-		}
-	}
-	return verdictText(counts)
 }
 
 func (m *Module) abort(c *gin.Context) {

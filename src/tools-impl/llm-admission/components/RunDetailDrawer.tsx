@@ -78,6 +78,10 @@ export default function RunDetailDrawer({
   const [includeGates, setIncludeGates] = useState(false);
   const [attemptBundles, setAttemptBundles] = useState<CaseAttemptBundle[]>([]);
   const [sourceMap, setSourceMap] = useState<Record<string, string>>({});
+  const [excludedFromExport, setExcludedFromExport] = useState<Set<string>>(new Set());
+  const exportRows = detail?.cases ?? [];
+  const exportCaseIds = exportRows.filter((row) => !excludedFromExport.has(row.case_id)).map((row) => row.case_id);
+  const attemptsByCase = new Map(attemptBundles.map((bundle) => [bundle.case_id, bundle.attempts ?? []]));
 
   const refresh = useCallback(async (id: string, showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -100,6 +104,7 @@ export default function RunDetailDrawer({
     setComparisonCase("");
     setAttemptBundles([]);
     setSourceMap({});
+    setExcludedFromExport(new Set());
     if (!run) {
       setDetail(null);
       return;
@@ -251,37 +256,70 @@ export default function RunDetailDrawer({
                   </div>
                   <details className="rounded-medium border border-default-200 px-3 py-2">
                     <summary className="cursor-pointer text-sm font-medium text-primary">按细则选择历史结果导出</summary>
-                    <p className="mt-2 text-xs text-default-400">默认使用当前最新结果；选择旧 attempt 后只影响本次导出，不修改当前报告。</p>
+                    <p className="mt-2 text-xs text-default-500">勾选要导出的用例，并选择每项使用的结果版本。</p>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <Checkbox
+                        size="sm"
+                        isDisabled={exportRows.length === 0}
+                        isSelected={exportRows.length > 0 && exportCaseIds.length === exportRows.length}
+                        isIndeterminate={exportCaseIds.length > 0 && exportCaseIds.length < exportRows.length}
+                        onValueChange={(on) => setExcludedFromExport(new Set(on ? [] : exportRows.map((row) => row.case_id)))}
+                      >
+                        全选
+                      </Checkbox>
+                      <span className="text-xs text-default-500">已选 {exportCaseIds.length} 项</span>
+                    </div>
                     <div className="mt-2 max-h-64 overflow-y-auto">
-                      {attemptBundles.map((bundle) => (
-                        <div key={bundle.case_id} className="flex flex-wrap items-center gap-2 border-b border-default-100 py-1.5 last:border-0">
-                          <span className="w-20 shrink-0 font-mono text-xs text-default-400">{bundle.case_id}</span>
-                          <span className="min-w-0 flex-1 truncate text-xs">{bundle.name}</span>
-                          <Select
-                            aria-label={`${bundle.case_id} 结果版本`}
-                            size="sm"
-                            className="w-52"
-                            selectedKeys={[sourceMap[bundle.case_id] || "current"]}
-                            onChange={(e) => setSourceMap((prev) => ({ ...prev, [bundle.case_id]: e.target.value }))}
-                          >
-                            {["current", ...(bundle.attempts ?? []).map((a) => String(a.id))].map((id) => (
-                              <SelectItem key={id} textValue={id === "current" ? "当前最新" : `历史 #${id}`}>
-                                {id === "current" ? `当前最新 · ${bundle.current.status}` : (() => {
-                                  const a = (bundle.attempts ?? []).find((x) => String(x.id) === id);
-                                  return a ? `#${a.attempt_no} ${a.status} · ${a.created_at.slice(5, 16)}` : `历史 #${id}`;
-                                })()}
-                              </SelectItem>
-                            ))}
-                          </Select>
-                        </div>
-                      ))}
+                      {exportRows.map((row) => {
+                        const id = row.case_id;
+                        const attempts = attemptsByCase.get(id) ?? [];
+                        const included = !excludedFromExport.has(id);
+                        return (
+                          <div key={id} className="flex flex-wrap items-center gap-2 border-b border-default-100 py-1.5 last:border-0">
+                            <Checkbox
+                              aria-label={`导出 ${id}`}
+                              size="sm"
+                              isSelected={included}
+                              onValueChange={(on) => setExcludedFromExport((prev) => {
+                                const next = new Set(prev);
+                                if (on) next.delete(id); else next.add(id);
+                                return next;
+                              })}
+                            >
+                              <span className="font-mono text-xs">{id}</span>
+                            </Checkbox>
+                            <span className="min-w-0 flex-1 truncate text-xs">{row.name}</span>
+                            <Select
+                              aria-label={`${id} 结果版本`}
+                              size="sm"
+                              className="w-52 max-w-full"
+                              isDisabled={!included}
+                              selectedKeys={[sourceMap[id] || "current"]}
+                              onChange={(e) => setSourceMap((prev) => ({ ...prev, [id]: e.target.value }))}
+                            >
+                              {["current", ...attempts.map((a) => String(a.id))].map((key) => {
+                                const attempt = attempts.find((a) => String(a.id) === key);
+                                return (
+                                  <SelectItem key={key} textValue={attempt ? `历史 #${key}` : "当前最新"}>
+                                    {attempt ? `#${attempt.attempt_no} ${attempt.status} · ${attempt.created_at.slice(5, 16)}` : `当前最新 · ${row.status}`}
+                                  </SelectItem>
+                                );
+                              })}
+                            </Select>
+                          </div>
+                        );
+                      })}
                     </div>
                     <div className="mt-2 flex justify-end">
                       <Button
                         size="sm"
                         color="primary"
                         variant="flat"
-                        onPress={() => window.open(exportCustomUrl(detail.run.id, sourceMap, exportType, exportFormat, exportDetail, watermark), "_blank")}
+                        isDisabled={exportCaseIds.length === 0}
+                        onPress={() => {
+                          const ids = exportCaseIds.length === exportRows.length ? undefined : exportCaseIds;
+                          window.open(exportCustomUrl(detail.run.id, sourceMap, exportType, exportFormat, exportDetail, watermark, ids), "_blank");
+                        }}
                       >
                         导出选择结果
                       </Button>

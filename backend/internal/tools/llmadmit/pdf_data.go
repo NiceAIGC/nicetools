@@ -224,7 +224,7 @@ func compliance(s summary) (passed, assessed int, rate float64) {
 }
 
 type levelStat struct {
-	total, passed, failed int
+	total, passed, failed, observation, inconclusive int
 }
 
 func levelStats(rep report) map[string]levelStat {
@@ -241,6 +241,13 @@ func levelStats(rep report) map[string]levelStat {
 			st.passed++
 		case "failed":
 			st.failed++
+		case "skipped":
+			switch diagnosticAssessment(c.Status, c.Metrics) {
+			case "observation":
+				st.observation++
+			case "inconclusive":
+				st.inconclusive++
+			}
 		}
 		stats[level] = st
 	}
@@ -254,6 +261,12 @@ func (s levelStat) label() string {
 	if s.failed > 0 {
 		return "失败"
 	}
+	if s.inconclusive > 0 {
+		return "待复核"
+	}
+	if s.passed == 0 && s.observation > 0 {
+		return "观察"
+	}
 	return "通过"
 }
 
@@ -263,6 +276,12 @@ func (s levelStat) colors() (fg, bg [3]uint8) {
 	}
 	if s.failed > 0 {
 		return colorRed, colorRedBg
+	}
+	if s.inconclusive > 0 {
+		return colorAmber, colorAmberBg
+	}
+	if s.passed == 0 && s.observation > 0 {
+		return colorMuted, colorPanel
 	}
 	return colorGreen, colorGreenBg
 }

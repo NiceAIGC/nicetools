@@ -197,11 +197,12 @@ export const createRun = (input: CreateInput) => toolApi<Run>(ID, "/runs", json(
 export const recheckCase = (runId: string, caseId: string, includeGates: boolean) =>
   toolApi<CaseAttempt>(ID, `/runs/${runId}/cases/${encodeURIComponent(caseId)}/recheck`, json("POST", { include_gates: includeGates }));
 export const listCaseAttempts = (runId: string) => toolApi<{ cases: CaseAttemptBundle[] }>(ID, `/runs/${runId}/attempts`);
-export function exportCustomUrl(runId: string, sources: Record<string, string>, type: ExportType, format: ExportFormat, detail: ExportDetail, watermark = true) {
+export function exportCustomUrl(runId: string, sources: Record<string, string>, type: ExportType, format: ExportFormat, detail: ExportDetail, watermark = true, caseIds?: string[]) {
   const params = new URLSearchParams({ type, format });
   if (detail === "brief") params.set("detail", "brief");
   if (!watermark) params.set("watermark", "0");
   params.set("sources", JSON.stringify(sources));
+  if (caseIds) params.set("case_ids", caseIds.join(","));
   return `/api/tools/${ID}/runs/${runId}/export/custom?${params.toString()}`;
 }
 export const pauseRun = (id: string) => toolApi(ID, `/runs/${id}/pause`, json("POST", {}));
