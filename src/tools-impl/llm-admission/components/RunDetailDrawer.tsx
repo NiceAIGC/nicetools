@@ -46,6 +46,7 @@ import {
   levelNote,
   statusColor,
   statusLabel,
+  standardDisplayName,
 } from "../lib/report";
 
 export default function RunDetailDrawer({
@@ -193,7 +194,7 @@ export default function RunDetailDrawer({
                       任务 ID：<span className="select-all font-mono text-default-500">{detail.run.id}</span> · {displayTime(detail.run.created_at)} · {detail.run.done_cases}/{detail.run.total_cases} 项
                     </p>
                   )}
-                  {detail && <p className="mt-1 break-words text-xs text-default-500">测试标准 {detail.run.suite_name || detail.run.suite}</p>}
+                  {detail && <p className="mt-1 break-words text-xs text-default-500">测试标准 {standardDisplayName(detail.run.suite, detail.run.suite_name)}</p>}
                   {detail?.run.source_run_id && <p className="mt-1 text-xs text-default-600">原任务 {detail.run.source_run_id} · 结果仅适用于本次复测范围</p>}
                   {detail?.run.task_note && <p className="mt-1 text-xs text-warning">任务备注：{detail.run.task_note}</p>}
                 </div>
@@ -303,6 +304,7 @@ export default function RunDetailDrawer({
                   <div className="flex flex-col gap-1">
                     {cases.length === 0 && <p className="py-8 text-center text-sm text-default-400">没有匹配的用例</p>}
                     {cases.map((row) => {
+                      const assessment = row.status === "skipped" ? diagnosticAssessment(row.metrics) : undefined;
                       const hasFormatWarning = row.status === "passed" && Boolean(row.defects) && row.defects !== "[]";
                       return <div key={row.id} className="rounded-medium border border-default-100">
                         <div
@@ -314,7 +316,7 @@ export default function RunDetailDrawer({
                             return next;
                           })}
                         >
-                          <Chip size="sm" variant="flat" color={caseColor[row.status]} className="h-5 justify-center text-[10px]">{caseLabel[row.status]}</Chip>
+                          <Chip size="sm" variant="flat" color={caseColor[row.status]} className="h-5 justify-center text-[10px]">{assessment ?? caseLabel[row.status]}</Chip>
                           <span className="font-mono text-xs text-default-400">{row.case_id}</span>
                           <div className="flex min-w-0 items-center gap-2">
                             {["succeeded", "failed", "aborted"].includes(detail.run.status) && row.level !== "gate" && row.group !== "gate" &&
@@ -333,7 +335,7 @@ export default function RunDetailDrawer({
                             {row.duration_ms > 0 && <span className="text-xs text-default-300">{Math.round(row.duration_ms / 1000)}s</span>}
                             <span className="text-xs text-default-400">{expanded.has(row.id) ? "▲" : "▼"}</span>
                           </div>
-                          {row.summary && <p className="col-span-full truncate text-xs text-default-400">{row.summary}</p>}
+                          {row.summary && <p className={`col-span-full text-xs text-default-400 ${expanded.has(row.id) ? "break-words" : "truncate"}`}>{row.summary}</p>}
                         </div>
                         {expanded.has(row.id) && (
                           <>
@@ -374,4 +376,15 @@ export default function RunDetailDrawer({
       </DrawerContent>
     </Drawer>
   );
+}
+
+function diagnosticAssessment(raw?: string) {
+  if (!raw) return undefined;
+  try {
+    const value = JSON.parse(raw)?.assessment;
+    if (value === "inconclusive") return "证据不足";
+    if (value === "observation") return "观察";
+  } catch {
+    return undefined;
+  }
 }

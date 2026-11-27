@@ -27,11 +27,22 @@ import {
   caseCategory,
   categoryLabel,
   levelNote,
+  standardDisplayName,
+  isK3Standard,
 } from "./lib/report";
 
 // 目标信息本地保存（含密钥，仅存本机浏览器），刷新/重开不丢。
 const TARGET_KEY = "llm-admission:target";
-const LEGACY_PRO_SUITE = "k3.1-pro-v1";
+const PRO_SUITE_PREFIX = "k3.1-pro-";
+
+function currentStandards(suites: SuiteInfo[]) {
+  const latest = new Map<string, SuiteInfo>();
+  for (const item of suites) {
+    const family = isK3Standard(item.id) ? "k3" : item.id.startsWith(PRO_SUITE_PREFIX) ? "k3.1-pro" : item.id;
+    latest.set(family, item);
+  }
+  return [...latest.values()];
+}
 
 interface SavedTarget {
   base_url: string;
@@ -136,7 +147,7 @@ export default function LlmAdmission() {
     listSuites()
       .then((list) => {
         setSuites(list);
-        const current = list.filter((item) => item.id !== LEGACY_PRO_SUITE);
+        const current = currentStandards(list);
         if (current[0]) {
           setSuiteId(([...current].reverse().find((item) => item.default_model === savedTarget.model.trim()) ?? current[0]).id);
           setModel((m) => m || current[0].default_model);
@@ -176,14 +187,18 @@ export default function LlmAdmission() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const legacyRetest = batch?.run.suite === LEGACY_PRO_SUITE;
-  const standardChoices = suites.filter((item) => legacyRetest || item.id !== LEGACY_PRO_SUITE);
+  const current = currentStandards(suites);
+  const historicalSuite = batch && !current.some((s) => s.id === batch.run.suite)
+    ? suites.find((s) => s.id === batch.run.suite)
+    : undefined;
+  const legacyRetest = !!historicalSuite;
+  const standardChoices = historicalSuite ? [historicalSuite] : current;
   const suite = standardChoices.find((s) => s.id === suiteId)
     ?? [...standardChoices].reverse().find((s) => s.default_model === model.trim())
     ?? standardChoices[0];
   const normalizedModel = model.trim().toLowerCase();
   const historicMatch = !!batch && batch.run.suite === suite?.id && batch.run.model === model.trim();
-  const requiresAlias = suite?.id === "k3-v1" && !!normalizedModel && normalizedModel !== "kimi-k3" && !historicMatch;
+  const requiresAlias = !!suite && isK3Standard(suite.id) && !!normalizedModel && normalizedModel !== "kimi-k3" && !historicMatch;
   const acceptsModel = historicMatch || (suite?.id.startsWith("k3.1-pro-v")
     ? normalizedModel === "kimi-k3.1-pro"
     : !normalizedModel.startsWith("kimi-k3.1-pro") && (!requiresAlias || model.trim() === confirmedAlias));
@@ -399,7 +414,7 @@ export default function LlmAdmission() {
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <h2 className="text-xl font-semibold">大模型准入测试</h2>
-          <p className="mt-1 text-xs text-default-400">{suite.name} · 按分组执行，失败不终止，最终汇总裁决</p>
+          <p className="mt-1 text-xs text-default-400">{standardDisplayName(suite.id, suite.name)} · 按分组执行，失败不终止，最终汇总裁决</p>
         </div>
         <div className="ml-auto inline-flex rounded-full border border-default-200 bg-default-50 p-1">
           <Button size="sm" radius="full" variant={view === "new" ? "solid" : "light"} color={view === "new" ? "primary" : "default"} onPress={() => setView("new")}>提交测试</Button>
@@ -453,13 +468,13 @@ export default function LlmAdmission() {
                   {requiresAlias && !normalizedModel.startsWith("kimi-k3.1-pro") && <Checkbox size="sm" className="mt-1" isSelected={model.trim() === confirmedAlias}
                     onValueChange={(checked) => setConfirmedAlias(checked ? model.trim() : "")}>确认此名称是 K3 供应商路由别名</Checkbox>}
                   {!!model.trim() && !historicMatch && ((suite.id.startsWith("k3.1-pro-v") && !acceptsModel) ||
-                    (suite.id === "k3-v1" && normalizedModel.startsWith("kimi-k3.1-pro"))) &&
+                    (isK3Standard(suite.id) && normalizedModel.startsWith("kimi-k3.1-pro"))) &&
                     <p className="mt-1 text-xs text-warning">模型与标准不匹配，请核对模型名称或更换标准。</p>}
                   <datalist id="known-models">
                     {knownModels.map((item) => <option key={item.name} value={item.name}>{`${item.name}（${item.count} 次）`}</option>)}
                   </datalist>
                 </div>
-                <Select label="测试标准" description={legacyRetest ? "复测沿用原任务的 v1 标准" : batch && model === batch.run.model && suite.id === batch.run.suite ? "历史复测沿用原任务标准，可手动更换" : undefined} isDisabled={legacyRetest} selectedKeys={[suite.id]} onChange={(e) => {
+                <Select label="测试标准" description={legacyRetest ? "复测沿用原任务标准" : batch && model === batch.run.model && suite.id === batch.run.suite ? "历史复测沿用原任务标准，可手动更换" : undefined} isDisabled={legacyRetest} selectedKeys={[suite.id]} onChange={(e) => {
                   const next = standardChoices.find((s) => s.id === e.target.value);
                   if (!next) return;
                   setSuiteId(next.id);
@@ -472,7 +487,7 @@ export default function LlmAdmission() {
                     setUnavailable([]);
                   }
                 }}>
-                  {standardChoices.map((s) => <SelectItem key={s.id}>{s.name}</SelectItem>)}
+                  {standardChoices.map((s) => <SelectItem key={s.id}>{standardDisplayName(s.id, s.name)}</SelectItem>)}
                 </Select>
                 <Select label="测试范围" selectedKeys={[preset || "all"]} onChange={(e) => changePreset(e.target.value === "all" ? "" : e.target.value)}>
                   {suite.presets.map((p) => <SelectItem key={p.key || "all"} description={p.hint}>{p.label}</SelectItem>)}

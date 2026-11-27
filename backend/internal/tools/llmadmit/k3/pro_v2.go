@@ -10,7 +10,9 @@ import (
 
 const ProV2SuiteID = "k3.1-pro-v2"
 
-func IsProSuite(id string) bool { return id == ProSuiteID || id == ProV2SuiteID }
+func IsProSuite(id string) bool {
+	return id == ProSuiteID || id == ProV2SuiteID || id == ProV21SuiteID || id == ProV22SuiteID
+}
 
 func ProV2Suite() suite.Suite {
 	s := ProSuite()

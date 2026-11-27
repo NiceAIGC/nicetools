@@ -310,6 +310,23 @@ func normalizeLevel(level string) string {
 }
 
 // verdictText 按级别统计未通过项；全部通过时为「0 项未通过」。
+func diagnosticInconclusive(status string, metrics []byte) bool {
+	if status != suite.StatusSkipped || len(metrics) == 0 {
+		return false
+	}
+	var marker struct {
+		Assessment string `json:"assessment"`
+	}
+	return json.Unmarshal(metrics, &marker) == nil && marker.Assessment == "inconclusive"
+}
+
+func annotateInconclusive(verdict string, count int) string {
+	if count == 0 {
+		return verdict
+	}
+	return fmt.Sprintf("%s · %d 项证据不足", verdict, count)
+}
+
 func verdictText(counts map[string]int) string {
 	total := 0
 	for _, n := range counts {
@@ -533,12 +550,15 @@ func (m *Module) presetName(suiteID, preset string) string {
 // mergedVerdict 重算合并视图裁决：按级别统计未通过项。
 func mergedVerdict(cases []caseRow) string {
 	counts := map[string]int{}
+	inconclusive := 0
 	for _, c := range cases {
 		if c.Status == suite.StatusFailed {
 			counts[normalizeLevel(c.Level)]++
+		} else if diagnosticInconclusive(c.Status, c.Metrics) {
+			inconclusive++
 		}
 	}
-	return verdictText(counts)
+	return annotateInconclusive(verdictText(counts), inconclusive)
 }
 
 // reportRows 把用例行转为导出结构；masked 时脱敏。

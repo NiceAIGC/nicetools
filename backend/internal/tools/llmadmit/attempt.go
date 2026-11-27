@@ -247,9 +247,12 @@ func (r *Runner) recomputeRun(runID string) {
 		return
 	}
 	counts := map[string]int{}
+	inconclusive := 0
 	for _, row := range rows {
 		if row.Status == suite.StatusFailed {
 			counts[normalizeLevel(row.Level)]++
+		} else if diagnosticInconclusive(row.Status, []byte(row.Metrics)) {
+			inconclusive++
 		}
 	}
 	verdict := verdictText(counts)
@@ -259,7 +262,7 @@ func (r *Runner) recomputeRun(runID string) {
 	}
 	now := time.Now()
 	r.db.Model(&Run{}).Where("id = ?", runID).Updates(map[string]any{
-		"status": status, "verdict": retestVerdict(run, verdict), "finished_at": &now, "stop_reason": "",
+		"status": status, "verdict": retestVerdict(run, annotateInconclusive(verdict, inconclusive)), "finished_at": &now, "stop_reason": "",
 	})
 }
 

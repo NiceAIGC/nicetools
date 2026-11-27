@@ -216,7 +216,7 @@ func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Ta
 	}
 	// 合并管理员永久配置：mode 作为默认（任务级覆盖优先），level 直接改写用例级别。
 	var cfgs []CaseCfg
-	if err := r.db.Where("suite = ?", s.ID).Find(&cfgs).Error; err != nil {
+	if err := r.db.Where("suite = ?", caseConfigSuiteID(s.ID)).Find(&cfgs).Error; err != nil {
 		return Run{}, err
 	}
 	levelOf := map[string]string{}
@@ -530,9 +530,12 @@ func (r *Runner) loop(ctx context.Context, runID string) {
 	var rows []CaseResult
 	r.db.Where("run_id = ?", runID).Find(&rows)
 	total := map[string]int{}
+	inconclusive := 0
 	for _, row := range rows {
 		if row.Status == suite.StatusFailed {
 			total[normalizeLevel(row.Level)]++
+		} else if diagnosticInconclusive(row.Status, []byte(row.Metrics)) {
+			inconclusive++
 		}
 	}
 	verdict := verdictText(total)
@@ -541,7 +544,7 @@ func (r *Runner) loop(ctx context.Context, runID string) {
 		status = runFailed
 	}
 	// 未通过原因已由 verdict 与缺陷清单表达，不再重复写入说明行。
-	r.finish(runID, status, retestVerdict(run, verdict), "")
+	r.finish(runID, status, retestVerdict(run, annotateInconclusive(verdict, inconclusive)), "")
 }
 
 // markPaused 持久化暂停终态；短暂 SQLite 锁冲突时重试，避免任务永远停在 pausing。

@@ -23,7 +23,7 @@ import (
 
 // Suites 是准入标准注册表；新增标准在此加一行。
 func Suites() []suite.Suite {
-	return []suite.Suite{k3.Suite(), k3.ProSuite(), k3.ProV2Suite()}
+	return []suite.Suite{k3.Suite(), k3.K3V2Suite(), k3.ProSuite(), k3.ProV2Suite(), k3.ProV21Suite(), k3.ProV22Suite()}
 }
 
 type Module struct {
@@ -201,11 +201,11 @@ func (m *Module) putConfig(c *gin.Context) {
 		}
 	}
 	err := m.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("suite = ?", input.Suite).Delete(&CaseCfg{}).Error; err != nil {
+		if err := tx.Where("suite = ?", caseConfigSuiteID(input.Suite)).Delete(&CaseCfg{}).Error; err != nil {
 			return err
 		}
 		for i := range input.Cfgs {
-			input.Cfgs[i].Suite = input.Suite
+			input.Cfgs[i].Suite = caseConfigSuiteID(input.Suite)
 			if input.Cfgs[i].Mode == "" && input.Cfgs[i].Level == "" {
 				continue
 			}
@@ -475,7 +475,7 @@ func (m *Module) create(c *gin.Context) {
 	if strings.TrimSpace(input.Model) == "" {
 		input.Model = chosen.DefaultModel
 	}
-	if input.Suite == "k3-v1" && !strings.EqualFold(input.Model, "kimi-k3") && !input.ConfirmModelAlias {
+	if k3.IsK3Suite(input.Suite) && !strings.EqualFold(input.Model, "kimi-k3") && !input.ConfirmModelAlias {
 		var source Run
 		if input.SourceRunID == "" || m.db.Select("id", "suite", "model").First(&source, "id = ?", input.SourceRunID).Error != nil ||
 			source.Suite != input.Suite || source.Model != input.Model {

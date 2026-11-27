@@ -155,3 +155,14 @@ export function failedLevelText(group: DomainGroup): string {
   if (levels.length === 0) return "";
   return levels.map((l) => `${l}×${group.failed_by_level[l]}`).join("、");
 }
+
+/** Display the model family while retaining the exact suite ID for execution. */
+export function standardDisplayName(id: string, fallback?: string): string {
+  if (isK3Standard(id)) return "Kimi K3";
+  if (id.startsWith("k3.1-pro-v")) return "Kimi K3.1 Pro";
+  return fallback || id;
+}
+
+export function isK3Standard(id: string): boolean {
+  return id === "k3-v1" || id === "k3-v2";
+}

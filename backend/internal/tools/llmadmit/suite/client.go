@@ -150,9 +150,10 @@ type ToolCall struct {
 
 // CallResult 是一次请求的完整留档：传输层、三口径计时、内容与原文。
 type CallResult struct {
-	HTTPStatus int    `json:"http_status"`
-	Endpoint   string `json:"endpoint,omitempty"`
-	RequestID  string `json:"request_id,omitempty"`
+	StreamAudit *StreamAudit `json:"stream_audit,omitempty"`
+	HTTPStatus  int          `json:"http_status"`
+	Endpoint    string       `json:"endpoint,omitempty"`
+	RequestID   string       `json:"request_id,omitempty"`
 	// Headers 保留请求头/响应头，便于排查 NewAPI 等上游的 request id、路由与限流信息。
 	RequestHeaders  map[string]string `json:"request_headers,omitempty"`
 	ResponseHeaders map[string]string `json:"response_headers,omitempty"`
@@ -309,15 +310,15 @@ func (c *Client) Chat(ctx context.Context, t Target, body map[string]any, timeou
 		return CallResult{ErrKind: "client", ErrMsg: err.Error()}
 	}
 	stream, _ := body["stream"].(bool)
-	return c.doChat(ctx, t, bytes.NewReader(payload), int64(len(payload)), stream, timeout)
+	return c.doChat(ctx, t, bytes.NewReader(payload), int64(len(payload)), stream, timeout, false)
 }
 
 // ChatRaw 以流式 body 调用 /chat/completions；用于大 base64 视频，避免整包驻留内存。
 func (c *Client) ChatRaw(ctx context.Context, t Target, body io.Reader, contentLength int64, stream bool, timeout time.Duration) CallResult {
-	return c.doChat(ctx, t, body, contentLength, stream, timeout)
+	return c.doChat(ctx, t, body, contentLength, stream, timeout, false)
 }
 
-func (c *Client) doChat(ctx context.Context, t Target, body io.Reader, contentLength int64, stream bool, timeout time.Duration) CallResult {
+func (c *Client) doChat(ctx context.Context, t Target, body io.Reader, contentLength int64, stream bool, timeout time.Duration, audit bool) CallResult {
 	if c.OnRequest != nil {
 		c.OnRequest()
 	}
@@ -353,7 +354,11 @@ func (c *Client) doChat(ctx context.Context, t Target, body io.Reader, contentLe
 		r.TTFBMs = ms(start)
 	}
 	if stream && res.StatusCode == 200 {
-		c.readSSE(reqCtx, res.Body, &r, start)
+		if audit {
+			readAuditedSSE(res.Body, cancel, &r, start)
+		} else {
+			c.readSSE(reqCtx, res.Body, &r, start)
+		}
 	} else {
 		c.readJSON(res.Body, &r, start)
 	}

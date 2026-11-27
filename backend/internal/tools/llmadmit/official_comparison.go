@@ -97,7 +97,7 @@ func planComparison(run Run, item suite.Case, configured bool) comparisonPlan {
 		p.Reason = "此用例暂不支持官方对照。目前支持 M-02、M-16、M-17"
 		return p
 	}
-	if (run.Suite != "k3-v1" && !k3.IsProSuite(run.Suite)) || (run.Model != "kimi-k3" && run.Model != "kimi-k3.1-pro") {
+	if (!k3.IsK3Suite(run.Suite) && !k3.IsProSuite(run.Suite)) || (run.Model != "kimi-k3" && run.Model != "kimi-k3.1-pro") {
 		p.Reason = "仅支持已明确匹配的官方模型 kimi-k3 和 kimi-k3.1-pro，请核对原任务模型名称"
 		return p
 	}
