@@ -1,5 +1,6 @@
 // 服务商参考配置、提示词参考与本地记录（localStorage）。
-import type { ApiFormat, TargetConfig } from "./request";
+import { parseExtraHeaders, redactKey, safeDisplayURL, type ApiFormat, type TargetConfig } from "./request";
+import { isCredentialName } from "./gemini";
 
 export interface ProviderPreset {
   key: string;
@@ -92,6 +93,15 @@ export const providerPresets: ProviderPreset[] = [
     model: "openai/gpt-4o-mini",
     extraHeaders: '{\n  "HTTP-Referer": "https://tools.nicecode.ai",\n  "X-Title": "NiceTools"\n}',
     note: "建议附带 HTTP-Referer / X-Title 头（已预填），否则可能被限流。",
+  },
+  {
+    key: "gemini-native",
+    label: "Google Gemini（原生格式）",
+    format: "gemini",
+    baseUrl: "https://generativelanguage.googleapis.com",
+    model: "gemini-3.5-flash-lite",
+    extraHeaders: "",
+    note: "使用 Gemini 原生 API，密钥通过 x-goog-api-key 发送。",
   },
   {
     key: "gemini",
@@ -195,7 +205,18 @@ export function loadDraft(): TargetConfig {
 
 export function storeDraft(config: TargetConfig): void {
   try {
-    localStorage.setItem(draftKey, JSON.stringify(config));
+    const draft = config.format === "gemini" ? {
+      ...config,
+      baseUrl: safeDisplayURL(config.baseUrl, config),
+      apiKey: "",
+      prompt: redactKey(config.prompt, config),
+      extraHeaders: JSON.stringify(Object.fromEntries(
+        Object.entries(parseExtraHeaders(config.extraHeaders).headers)
+          .filter(([name]) => !isCredentialName(name))
+          .map(([name, value]) => [name, redactKey(value, config)]),
+      )),
+    } : config;
+    localStorage.setItem(draftKey, JSON.stringify(draft));
   } catch {
     // 忽略
   }
@@ -211,8 +232,9 @@ export function clearLocalRecords(): void {
 }
 
 export function profileName(config: TargetConfig): string {
-  const base = config.baseUrl.replace(/^[a-zA-Z]+:\/\//, "").replace(/\/+$/, "");
-  const parts = [config.format === "anthropic" ? "Claude" : "OpenAI", config.model.trim() || base]
+  const url = config.format === "gemini" ? safeDisplayURL(config.baseUrl, config) : config.baseUrl;
+  const base = url.replace(/^[a-zA-Z]+:\/\//, "").replace(/\/+$/, "");
+  const parts = [config.format === "gemini" ? "Gemini" : config.format === "anthropic" ? "Claude" : "OpenAI", config.model.trim() || base]
     .filter(Boolean)
     .join(" · ");
   return parts || "未命名配置";
