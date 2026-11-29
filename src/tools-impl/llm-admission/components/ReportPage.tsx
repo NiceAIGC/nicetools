@@ -71,7 +71,11 @@ function regroupByHost(groups: DomainGroup[]): DomainGroup[] {
 }
 
 function groupMatches(group: DomainGroup, query: string, status: string, model: string): boolean {
-  if (model && !group.models.includes(model)) return false;
+  // 后端在无数据时可能返回 null 数组（Go nil slice 序列化为 null），这里统一兜底。
+  const models = group.models ?? [];
+  const hosts = group.hosts ?? [];
+  const channels = group.channels ?? [];
+  if (model && !models.includes(model)) return false;
   const gs = groupStatus(group);
   if (status === "active" && !group.active_count) return false;
   if (status === "failed" && !(gs === "failed" || group.last_completed?.status === "failed")) return false;
@@ -79,7 +83,7 @@ function groupMatches(group: DomainGroup, query: string, status: string, model: 
   if (status === "paused" && gs !== "paused") return false;
   if (!query) return true;
   const q = query.toLowerCase();
-  return [group.domain, group.note, ...group.hosts, ...group.models, ...group.channels, ...group.runs.map((r) => `${r.id} ${r.task_note || ""}`)].join(" ").toLowerCase().includes(q);
+  return [group.domain, group.note, ...hosts, ...models, ...channels, ...group.runs.map((r) => `${r.id} ${r.task_note || ""}`)].join(" ").toLowerCase().includes(q);
 }
 
 export default function ReportPage({ suites, onStats }: { suites: SuiteInfo[]; onStats?: (stats: { runs: number; active: number }) => void }) {
@@ -284,7 +288,7 @@ export default function ReportPage({ suites, onStats }: { suites: SuiteInfo[]; o
                     <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold" title={title}>{title}</span>
                     {latest?.grade && <Chip size="sm" variant="flat" color={gradeColor(latest.grade)} className="h-5 text-[10px]">{latest.grade}</Chip>}
                   </div>
-                  <p className="mt-1 truncate text-xs text-default-500">{group.models.join(" / ") || "—"}</p>
+                  <p className="mt-1 truncate text-xs text-default-500">{(group.models ?? []).join(" / ") || "—"}</p>
                   <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-default-400">
                     <span>{group.run_count} 个任务</span>
                     <span>{displayTime(latest?.created_at || "")}</span>
@@ -315,7 +319,7 @@ export default function ReportPage({ suites, onStats }: { suites: SuiteInfo[]; o
                     )}
                   </div>
                   <p className="mt-1 text-xs text-default-400">
-                    {selectedGroup.models.join(" / ")} · {selectedGroup.run_count} 个任务 · 最近 {displayTime(selectedGroup.latest?.created_at || "")}
+                    {(selectedGroup.models ?? []).join(" / ")} · {selectedGroup.run_count} 个任务 · 最近 {displayTime(selectedGroup.latest?.created_at || "")}
                     {selectedGroup.latest?.id ? ` · ${selectedGroup.latest.id}` : ""}
                   </p>
                 </div>

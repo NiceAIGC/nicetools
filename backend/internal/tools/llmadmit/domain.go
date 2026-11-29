@@ -130,7 +130,7 @@ func (m *Module) runsByDomain() ([]domainGroup, error) {
 		}
 		g := groups[domain]
 		if g == nil {
-			g = &domainGroup{Domain: domain, Note: noteByDomain[domain], FailedByLevel: map[string]int{}}
+			g = &domainGroup{Domain: domain, Note: noteByDomain[domain], FailedByLevel: map[string]int{}, Hosts: []string{}, Models: []string{}, Channels: []string{}}
 			groups[domain] = g
 			hostSeen[domain] = map[string]bool{}
 			modelSeen[domain] = map[string]bool{}
