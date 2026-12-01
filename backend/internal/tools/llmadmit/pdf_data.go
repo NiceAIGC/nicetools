@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"nicetools/backend/internal/tools/llmadmit/k3"
+	"nicetools/backend/internal/tools/llmadmit/suite"
 )
 
 // 报告的数据派生：性能场景、门槛判定、通过率与时间格式。PDF 与 Markdown 共用同一口径。
@@ -28,6 +29,13 @@ type cachePerformanceRow struct {
 	hasSeconds   bool
 }
 
+func reportCaseStatus(c caseRow) string {
+	if c.ResultStatus != "" {
+		return c.ResultStatus
+	}
+	return c.Status
+}
+
 func collectPerformance(cases []caseRow) ([]performanceRow, []cachePerformanceRow) {
 	rows := make([]performanceRow, 0, len(cases))
 	cacheRows := []cachePerformanceRow{}
@@ -38,13 +46,10 @@ func collectPerformance(cases []caseRow) ([]performanceRow, []cachePerformanceRo
 			continue
 		}
 		label := c.CaseID
-		benchmark := hasPerformanceMetrics(metrics)
+		benchmark := c.Group == suite.GroupLatency && hasPerformanceMetrics(metrics)
 		if benchmark {
 			applyPerformanceReview(metrics, c.ScoreStatus)
-			status := c.Status
-			if c.ScoreStatus != "" {
-				status = c.ScoreStatus
-			}
+			status := reportCaseStatus(c)
 			rows = append(rows, performanceRow{label: label, name: c.Name, level: c.Level, status: status, metrics: metrics})
 		}
 		for _, key := range sortedKeys(metrics) {

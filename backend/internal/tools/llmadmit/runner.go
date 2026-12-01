@@ -521,9 +521,12 @@ func (r *Runner) loop(ctx context.Context, runID string) {
 
 	selected := s.Select(suite.Group(run.Preset))
 	if run.CaseIDs != "" {
-		if ids, ok := s.SelectIDs(strings.Split(run.CaseIDs, ",")); ok {
-			selected = ids
+		ids, ok := s.SelectIDs(strings.Split(run.CaseIDs, ","))
+		if !ok {
+			r.finish(runID, runAborted, "", "已勾选的用例与原标准不一致")
+			return
 		}
+		selected = ids
 	}
 	switch r.runAll(ctx, run, selected, target, r.declarations(run), r.overrides(run)) {
 	case progressPaused:

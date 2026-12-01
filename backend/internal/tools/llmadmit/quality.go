@@ -10,16 +10,87 @@ import (
 )
 
 type qualityRating struct {
-	Scope               string   `json:"scope"`
-	Inconclusive        int      `json:"inconclusive"`
-	Observation         int      `json:"observation"`
-	Unexecuted          int      `json:"unexecuted"`
-	Exempt              int      `json:"exempt"`
-	CriticalFailures    []string `json:"critical_failures,omitempty"`
-	PerformanceFailures []string `json:"performance_failures,omitempty"`
-	OriginalGrade       string   `json:"original_grade,omitempty"`
-	HistoricalReview    bool     `json:"historical_review,omitempty"`
-	Limitation          string   `json:"limitation,omitempty"`
+	Selection           caseCounts `json:"selection"`
+	Gates               caseCounts `json:"gates"`
+	Scope               string     `json:"scope"`
+	Inconclusive        int        `json:"inconclusive"`
+	Observation         int        `json:"observation"`
+	Unexecuted          int        `json:"unexecuted"`
+	Exempt              int        `json:"exempt"`
+	CriticalFailures    []string   `json:"critical_failures,omitempty"`
+	PerformanceFailures []string   `json:"performance_failures,omitempty"`
+	OriginalGrade       string     `json:"original_grade,omitempty"`
+	HistoricalReview    bool       `json:"historical_review,omitempty"`
+	Limitation          string     `json:"limitation,omitempty"`
+}
+
+type caseCounts struct {
+	Total        int `json:"total"`
+	Executed     int `json:"executed"`
+	Passed       int `json:"passed"`
+	Failed       int `json:"failed"`
+	Inconclusive int `json:"inconclusive"`
+	Observation  int `json:"observation"`
+	Unexecuted   int `json:"unexecuted"`
+	Exempt       int `json:"exempt"`
+}
+
+func isAutomaticGate(row CaseResult) bool {
+	return row.Group == suite.GroupGate || normalizeLevel(row.Level) == "gate"
+}
+
+func (c *caseCounts) add(status string) {
+	c.Total++
+	switch status {
+	case suite.StatusPassed:
+		c.Passed++
+	case suite.StatusFailed:
+		c.Failed++
+	case "inconclusive":
+		c.Inconclusive++
+	case "observation":
+		c.Observation++
+	case suite.StatusExempt:
+		c.Exempt++
+	default:
+		c.Unexecuted++
+	}
+	c.Executed = c.Passed + c.Failed + c.Inconclusive + c.Observation
+}
+
+// reconcileRunRows fills old missing selections for display without changing stored evidence.
+func reconcileRunRows(run Run, rows []CaseResult) []CaseResult {
+	out := make([]CaseResult, 0, len(rows))
+	seen := make(map[string]int, len(rows))
+	wanted := make(map[string]bool)
+	for _, id := range strings.Split(run.CaseIDs, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			wanted[id] = true
+		}
+	}
+	for _, row := range rows {
+		if len(wanted) != 0 && !wanted[row.CaseID] && !isAutomaticGate(row) {
+			continue
+		}
+		if i, ok := seen[row.CaseID]; ok {
+			if row.FinishedAt != nil && out[i].FinishedAt == nil {
+				out[i] = row
+			}
+			continue
+		}
+		seen[row.CaseID] = len(out)
+		out = append(out, row)
+	}
+	for _, id := range strings.Split(run.CaseIDs, ",") {
+		id = strings.TrimSpace(id)
+		if _, ok := seen[id]; id == "" || ok {
+			continue
+		}
+		seen[id] = len(out)
+		out = append(out, CaseResult{RunID: run.ID, CaseID: id, Name: id, Seq: len(out) + 1,
+			Status: suite.StatusPending, Summary: "已勾选，未留存执行结果"})
+	}
+	return out
 }
 
 func (q qualityRating) notes() []string {
@@ -149,12 +220,10 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 			projected[i].Status = status
 		}
 		switch status {
-		case suite.StatusPending, suite.StatusRunning, "":
-			q.Unexecuted++
 		case suite.StatusSkipped:
 			hasEvidence := row.HTTPStatus != 0 || (len(row.EvidenceSHA) == 64 &&
 				row.EvidenceSHA != noEvidenceHash && row.EvidenceSHA != emptyEvidenceHash)
-			if hasEvidence && diagnosticAssessment(row.Status, []byte(row.Metrics)) == "" {
+			if hasEvidence && row.Summary != "任务已结束，未执行" && diagnosticAssessment(row.Status, []byte(row.Metrics)) == "" {
 				// Older diagnostic probes kept request evidence without marking the assessment.
 				row.ScoreStatus = "observation"
 				projected[i].Metrics = `{"assessment":"observation"}`
@@ -165,7 +234,24 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 		default:
 			projected[i].Status = status
 		}
-		if q.Scope == "单项复测" && (row.Group == suite.GroupGate || normalizeLevel(row.Level) == "gate") {
+		result := projected[i].Status
+		if result == suite.StatusSkipped {
+			result = diagnosticAssessment(result, []byte(projected[i].Metrics))
+		}
+		switch result {
+		case suite.StatusPassed, suite.StatusFailed, suite.StatusExempt, "inconclusive", "observation":
+		default:
+			result = "unexecuted"
+			projected[i].Status = suite.StatusSkipped
+		}
+		row.ResultStatus = result
+		row.AutomaticGate = isAutomaticGate(*row)
+		if row.AutomaticGate {
+			q.Gates.add(result)
+		} else {
+			q.Selection.add(result)
+		}
+		if q.Scope == "单项复测" && row.AutomaticGate {
 			projected[i].Status = ""
 		}
 		if status == suite.StatusFailed {
@@ -194,7 +280,7 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 	}
 	q.Inconclusive = s.Inconclusive
 	q.Observation = s.Observation
-	q.Unexecuted += s.Skipped - s.Observation - s.Inconclusive
+	q.Unexecuted = q.Selection.Unexecuted + q.Gates.Unexecuted
 	q.Exempt = s.Exempt
 	switch {
 	case run.Verdict == "无效":

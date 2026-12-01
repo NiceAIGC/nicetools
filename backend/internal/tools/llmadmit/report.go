@@ -192,23 +192,25 @@ type environment struct {
 }
 
 type caseRow struct {
-	CaseID      string          `json:"case_id"`
-	Group       string          `json:"group"`
-	GroupLabel  string          `json:"group_label"`
-	Name        string          `json:"name"`
-	Level       string          `json:"level"`
-	LevelNote   string          `json:"level_note"` // 必过/豁免等含义说明
-	Status      string          `json:"status"`
-	ScoreStatus string          `json:"score_status,omitempty"`
-	Summary     string          `json:"summary"`
-	HTTPStatus  int             `json:"http_status,omitempty"`
-	RequestID   string          `json:"request_id,omitempty"`
-	DurationMs  int64           `json:"duration_ms"`
-	Retries     int             `json:"retries,omitempty"`
-	Doc         suite.CaseDoc   `json:"doc"`
-	Metrics     json.RawMessage `json:"metrics"`
-	Defects     json.RawMessage `json:"defects"`
-	EvidenceSHA string          `json:"evidence_sha"`
+	CaseID        string          `json:"case_id"`
+	Group         string          `json:"group"`
+	GroupLabel    string          `json:"group_label"`
+	Name          string          `json:"name"`
+	Level         string          `json:"level"`
+	LevelNote     string          `json:"level_note"` // 必过/豁免等含义说明
+	Status        string          `json:"status"`
+	ResultStatus  string          `json:"result_status,omitempty"`
+	AutomaticGate bool            `json:"automatic_gate,omitempty"`
+	ScoreStatus   string          `json:"score_status,omitempty"`
+	Summary       string          `json:"summary"`
+	HTTPStatus    int             `json:"http_status,omitempty"`
+	RequestID     string          `json:"request_id,omitempty"`
+	DurationMs    int64           `json:"duration_ms"`
+	Retries       int             `json:"retries,omitempty"`
+	Doc           suite.CaseDoc   `json:"doc"`
+	Metrics       json.RawMessage `json:"metrics"`
+	Defects       json.RawMessage `json:"defects"`
+	EvidenceSHA   string          `json:"evidence_sha"`
 	// 仅详细报告包含原文（含脱敏 curl 示例）；脱敏报告剔除。
 	Evidence json.RawMessage `json:"evidence,omitempty"`
 }
@@ -574,7 +576,7 @@ func reportRows(rows []CaseResult, baseURL string, masked bool, docs map[string]
 		cr := caseRow{
 			CaseID: row.CaseID, Group: group, GroupLabel: groupLabel(group),
 			Name: row.Name, Level: row.Level, LevelNote: levelNote(row.Level),
-			Status: row.Status, ScoreStatus: row.ScoreStatus, Summary: row.Summary, HTTPStatus: row.HTTPStatus,
+			Status: row.Status, ResultStatus: row.ResultStatus, AutomaticGate: row.AutomaticGate, ScoreStatus: row.ScoreStatus, Summary: row.Summary, HTTPStatus: row.HTTPStatus,
 			RequestID: row.RequestID, DurationMs: row.DurationMs, Retries: row.Retries,
 			Doc:     docs[row.CaseID],
 			Metrics: optionalReportJSON(row.Metrics), Defects: optionalReportJSON(row.Defects),
@@ -692,6 +694,9 @@ func renderMarkdown(rep report) string {
 	}
 	b.WriteString("\n")
 	if rep.Quality != nil {
+		n, gates := rep.Quality.Selection, rep.Quality.Gates
+		fmt.Fprintf(&b, "> 勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 计分 %d\n\n", n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed)
+		fmt.Fprintf(&b, "> 勾选结果 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d · 未执行 %d · 豁免 %d\n\n", n.Passed, n.Failed, n.Inconclusive, n.Observation, n.Unexecuted, n.Exempt)
 		for _, line := range rep.Quality.notes() {
 			fmt.Fprintf(&b, "> %s\n\n", line)
 		}
@@ -734,7 +739,7 @@ func renderMarkdown(rep report) string {
 			fmt.Fprintf(&b, "\n### %s\n\n| 用例 | 名称 | 级别 | 结论 | HTTP | 耗时(ms) |\n|---|---|---|---|---|---|\n", c.GroupLabel)
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %d |\n",
-			c.CaseID, c.Name, c.LevelNote, statusText(c.Status), c.HTTPStatus, c.DurationMs)
+			c.CaseID, c.Name, c.LevelNote, statusText(reportCaseStatus(c)), c.HTTPStatus, c.DurationMs)
 	}
 	b.WriteString("\n## 用例详情\n\n")
 	for _, c := range rep.Cases {
@@ -916,9 +921,13 @@ func statusText(status string) string {
 	case "failed":
 		return "❌ 失败"
 	case "exempt":
-		return "⏭ 跳过"
-	case "skipped":
-		return "⏭ 跳过"
+		return "⏭ 豁免"
+	case "skipped", "unexecuted":
+		return "⏭ 未执行"
+	case "observation":
+		return "仅诊断"
+	case "inconclusive":
+		return "证据不足"
 	case "running":
 		return "🔄 运行中"
 	default:
@@ -929,7 +938,7 @@ func statusText(status string) string {
 // renderCaseDetail 渲染单用例详情：说明、判据、级别含义、实测摘要、请求（脱敏 curl）与响应原文。
 func renderCaseDetail(b *strings.Builder, c caseRow, masked bool) {
 	fmt.Fprintf(b, "### %s %s\n\n", c.CaseID, c.Name)
-	fmt.Fprintf(b, "- **级别**：%s\n- **结论**：%s", c.LevelNote, statusText(c.Status))
+	fmt.Fprintf(b, "- **级别**：%s\n- **结论**：%s", c.LevelNote, statusText(reportCaseStatus(c)))
 	if c.HTTPStatus != 0 {
 		fmt.Fprintf(b, "（HTTP %d）", c.HTTPStatus)
 	}

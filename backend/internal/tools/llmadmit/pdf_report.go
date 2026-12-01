@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
 	"time"
 
 	"github.com/signintech/gopdf"
@@ -154,11 +155,14 @@ func (w *pdfWriter) verdictPanel(rep report) {
 	}
 	w.drawText("通过率", leftX, top+8, 8, colorMuted)
 	w.drawText(rateText, leftX, top+19, 12, rateFg)
-	line := fmt.Sprintf("通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d", s.Passed, s.Failed, s.Inconclusive, s.Observation)
-	w.drawText(w.clipUnits(line, leftW/7.2), leftX, top+38, 7.2, colorBody)
 	if rep.Quality != nil {
-		excluded := fmt.Sprintf("未执行 %d · 豁免 %d", rep.Quality.Unexecuted, rep.Quality.Exempt)
-		w.drawText(excluded, leftX, top+52, 6.5, colorMuted)
+		n, gates := rep.Quality.Selection, rep.Quality.Gates
+		counts := fmt.Sprintf("勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 计分 %d",
+			n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed)
+		w.drawText(w.clipUnits(counts, leftW/6.7), leftX, top+33, 6.7, colorBody)
+		w.drawText(fmt.Sprintf("勾选结果 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d",
+			n.Passed, n.Failed, n.Inconclusive, n.Observation), leftX, top+45, 6.7, colorMuted)
+		w.drawText(fmt.Sprintf("未执行 %d · 豁免 %d", n.Unexecuted, n.Exempt), leftX, top+56, 6.7, colorMuted)
 	}
 
 	stats := levelStats(rep)
@@ -317,10 +321,17 @@ func (w *pdfWriter) videoLimitPanel(v videoLimitInfo) {
 
 // resultsTable 是「测试结果」分组表，结论用彩色药丸。
 func (w *pdfWriter) resultsTable(rep report) {
-	w.sectionHeader("测试结果", "按分组汇总；结论由 P0 否决项与 P1 必过项决定。")
+	w.sectionHeader("测试结果", "按分组汇总，前置闸门单独列出。")
 	rows := make([][]tableCell, 0, len(rep.Summary.Groups))
 	for _, g := range rep.Summary.Groups {
-		assessed := g.Total - g.Exempt - g.Skipped
+		if g.Group == suite.GroupGate && rep.Quality != nil {
+			g.Passed = rep.Quality.Gates.Passed
+			g.Failed = rep.Quality.Gates.Failed
+			g.Inconclusive = rep.Quality.Gates.Inconclusive
+			g.Observation = rep.Quality.Gates.Observation
+			g.Exempt = rep.Quality.Gates.Exempt
+		}
+		assessed := g.Passed + g.Failed
 		rate := 0.0
 		rateText := "—"
 		rateFg := colorMuted
@@ -337,7 +348,10 @@ func (w *pdfWriter) resultsTable(rep report) {
 		if g.Failed > 0 {
 			failFg = colorRed
 		}
-		conclusion := "通过"
+		conclusion := "未执行"
+		if g.Passed > 0 {
+			conclusion = "通过"
+		}
 		if g.Failed > 0 {
 			conclusion = "有失败项"
 		} else if g.Inconclusive > 0 {
@@ -347,7 +361,7 @@ func (w *pdfWriter) resultsTable(rep report) {
 		} else if g.Passed == 0 && g.Exempt > 0 {
 			conclusion = "部分跳过"
 		}
-		misc := g.Exempt + g.Skipped
+		misc := g.Total - g.Passed - g.Failed
 		row := []tableCell{
 			dotCell(g.Label, groupColor(g.Group)),
 			rightCell(fmt.Sprint(g.Total)),
@@ -826,7 +840,7 @@ func (w *pdfWriter) capabilitySection(rep report) {
 	cases := make([]caseRow, 0, len(rep.Cases))
 	for _, c := range rep.Cases {
 		var m map[string]any
-		if json.Unmarshal(c.Metrics, &m) == nil && hasPerformanceMetrics(m) {
+		if c.Group == suite.GroupLatency && json.Unmarshal(c.Metrics, &m) == nil && hasPerformanceMetrics(m) {
 			continue
 		}
 		cases = append(cases, c)
@@ -836,42 +850,21 @@ func (w *pdfWriter) capabilitySection(rep report) {
 	}
 	w.ensure(330)
 	w.sectionHeader("能力验证", "逐项核对协议、格式与缓存；每张卡给出为什么测、怎么测、预期与实测。")
-	counts := map[string]int{}
+	counts := map[string]*caseCounts{}
 	for _, c := range cases {
-		counts[c.Status]++
+		if counts[c.Group] == nil {
+			counts[c.Group] = &caseCounts{}
+		}
+		counts[c.Group].add(reportCaseStatus(c))
 	}
-	const gap = 6.0
-	cardW := (pdfWidth - 2*pdfMargin - 3*gap) / 4
-	top := w.y
-	stats := []struct {
-		label, value, sub string
-		fg, bg            [3]uint8
-	}{
-		{"通过", fmt.Sprint(counts["passed"]), "符合预期", colorGreen, colorGreenBg},
-		{"失败", fmt.Sprint(counts["failed"]), "需修复或复核", colorRed, colorRedBg},
-		{"能力跳过", fmt.Sprint(counts["exempt"]), "能力未声明", colorAmber, colorAmberBg},
-		{"跳过", fmt.Sprint(counts["skipped"]), "本次未执行", colorMuted, colorPanel},
-	}
-	for i, st := range stats {
-		w.statCard(pdfMargin+float64(i)*(cardW+gap), top, cardW, 54, st.label, st.value, st.sub, st.fg, st.bg)
-	}
-	w.y = top + 54 + 8
 
 	current := ""
 	for _, c := range cases {
 		if c.Group != current {
 			current = c.Group
-			count := 0
-			failed := 0
-			for _, item := range cases {
-				if item.Group == c.Group {
-					count++
-					if item.Status == "failed" {
-						failed++
-					}
-				}
-			}
-			note := fmt.Sprintf("%d 项 · 通过 %d · 失败 %d", count, count-failed, failed)
+			n := counts[c.Group]
+			note := fmt.Sprintf("%d 项 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d · 未执行 %d · 豁免 %d",
+				n.Total, n.Passed, n.Failed, n.Inconclusive, n.Observation, n.Unexecuted, n.Exempt)
 			w.ensure(140)
 			w.groupHeader(c.GroupLabel, note, groupColor(c.Group))
 		}
@@ -889,12 +882,12 @@ func (w *pdfWriter) capabilityCard(c caseRow, masked bool) {
 	x := pdfMargin
 	width := pdfWidth - 2*pdfMargin
 	top := w.y
-	fg, bg := statusColors(statusLabel(c.Status))
+	fg, bg := statusColors(statusLabel(reportCaseStatus(c)))
 	w.fillRect(x, top, x+width, top+22, bg, 4)
 	w.fillRect(x, top+2, x+3, top+20, fg, 1.5)
 	w.dot(x+11, top+8, 5, fg)
 	title := c.CaseID + " · " + c.Name
-	statusText := statusLabel(c.Status)
+	statusText := statusLabel(reportCaseStatus(c))
 	statusW := w.textWidth(statusText, 7.2) + 10
 	level := levelBadgeText(c.Level)
 	levelFg, levelBg := levelPillStyle(c.Level)

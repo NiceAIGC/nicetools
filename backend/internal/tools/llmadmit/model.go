@@ -79,23 +79,25 @@ type CaseResult struct {
 	Seq    int    `gorm:"index:idx_llmadmit_case,priority:2" json:"seq"`
 	CaseID string `json:"case_id"`
 	// LegacyTier 保留旧数据的档位列，仅用于历史报告回显。
-	LegacyTier  string     `gorm:"column:tier" json:"-"`
-	Group       string     `json:"group"` // gate / format / cache / latency
-	Name        string     `json:"name"`
-	Level       string     `json:"level"`
-	Status      string     `gorm:"index" json:"status"`
-	ScoreStatus string     `gorm:"-" json:"score_status,omitempty"`
-	HTTPStatus  int        `json:"http_status"`
-	DurationMs  int64      `json:"duration_ms"`
-	Retries     int        `json:"retries"`
-	RequestID   string     `json:"request_id,omitempty"`
-	Summary     string     `json:"summary"`
-	Metrics     string     `json:"metrics"`  // JSON object
-	Defects     string     `json:"defects"`  // JSON array
-	Evidence    string     `json:"evidence"` // 请求体 + 响应原文（截断）
-	EvidenceSHA string     `json:"evidence_sha"`
-	StartedAt   *time.Time `json:"started_at,omitempty"`
-	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	LegacyTier    string     `gorm:"column:tier" json:"-"`
+	Group         string     `json:"group"` // gate / format / cache / latency
+	Name          string     `json:"name"`
+	Level         string     `json:"level"`
+	Status        string     `gorm:"index" json:"status"`
+	ResultStatus  string     `gorm:"-" json:"result_status,omitempty"`
+	AutomaticGate bool       `gorm:"-" json:"automatic_gate,omitempty"`
+	ScoreStatus   string     `gorm:"-" json:"score_status,omitempty"`
+	HTTPStatus    int        `json:"http_status"`
+	DurationMs    int64      `json:"duration_ms"`
+	Retries       int        `json:"retries"`
+	RequestID     string     `json:"request_id,omitempty"`
+	Summary       string     `json:"summary"`
+	Metrics       string     `json:"metrics"`  // JSON object
+	Defects       string     `json:"defects"`  // JSON array
+	Evidence      string     `json:"evidence"` // 请求体 + 响应原文（截断）
+	EvidenceSHA   string     `json:"evidence_sha"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 }
 
 func (CaseResult) TableName() string { return "tool_llmadmit_cases" }

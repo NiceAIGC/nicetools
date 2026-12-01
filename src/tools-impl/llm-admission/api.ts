@@ -23,6 +23,17 @@ export interface SuiteInfo {
   presets: { key: string; label: string; hint: string; min_minutes?: number; max_minutes?: number }[];
 }
 
+interface CaseCounts {
+  total: number;
+  executed: number;
+  passed: number;
+  failed: number;
+  inconclusive: number;
+  observation: number;
+  unexecuted: number;
+  exempt: number;
+}
+
 export interface Run {
   id: string;
   task_note?: string;
@@ -52,6 +63,8 @@ export interface Run {
   pass_rate?: number;
   grade?: string;
   quality?: {
+    selection: CaseCounts;
+    gates: CaseCounts;
     scope: string;
     inconclusive: number;
     observation: number;
@@ -100,6 +113,8 @@ export interface CaseRow {
   name: string;
   level: string;
   status: "pending" | "running" | "passed" | "failed" | "exempt" | "skipped";
+  result_status?: "passed" | "failed" | "exempt" | "unexecuted" | "observation" | "inconclusive";
+  automatic_gate?: boolean;
   score_status?: "passed" | "failed" | "inconclusive" | "observation";
   http_status: number;
   duration_ms: number;

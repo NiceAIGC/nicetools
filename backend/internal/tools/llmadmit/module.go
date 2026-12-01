@@ -415,6 +415,7 @@ func (m *Module) runDetail(c *gin.Context) {
 		module.Fail(c, err)
 		return
 	}
+	rows = reconcileRunRows(run, rows)
 	for i := range rows {
 		rows[i].Evidence = ""
 	}
@@ -590,7 +591,7 @@ func (m *Module) exportCustom(c *gin.Context) {
 	if raw, ok := c.GetQuery("case_ids"); ok {
 		caseIDs = strings.Split(raw, ",")
 	}
-	rows, err := m.customExportRows(run.ID, sources, caseIDs)
+	rows, err := m.customExportRows(run, sources, caseIDs)
 	if err != nil {
 		module.Fail(c, err)
 		return
@@ -642,7 +643,7 @@ func (m *Module) export(c *gin.Context) {
 		module.Fail(c, err)
 		return
 	}
-	rep := m.buildReport(run, rows, c.DefaultQuery("type", "full") == "masked", c.Query("channel"), c.Query("detail") == "brief")
+	rep := m.buildReport(run, reconcileRunRows(run, rows), c.DefaultQuery("type", "full") == "masked", c.Query("channel"), c.Query("detail") == "brief")
 	m.respondReport(c, rep, reportBase(run, "llmadmit"))
 }
 

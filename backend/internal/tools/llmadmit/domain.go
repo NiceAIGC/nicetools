@@ -93,7 +93,7 @@ func (m *Module) annotateRuns(runs []Run) {
 		byRun[row.RunID] = append(byRun[row.RunID], row)
 	}
 	for i := range runs {
-		scoreRun(&runs[i], byRun[runs[i].ID])
+		scoreRun(&runs[i], reconcileRunRows(runs[i], byRun[runs[i].ID]))
 	}
 }
 

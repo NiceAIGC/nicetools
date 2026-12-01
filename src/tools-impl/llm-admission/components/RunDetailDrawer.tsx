@@ -65,7 +65,7 @@ export default function RunDetailDrawer({
   const [detail, setDetail] = useState<{ run: Run; cases: CaseRow[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [caseQuery, setCaseQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [onlyFailed, setOnlyFailed] = useState(false);
@@ -204,8 +204,8 @@ export default function RunDetailDrawer({
                   {detail?.run.source_run_id && <p className="mt-1 text-xs text-default-600">原任务 {detail.run.source_run_id} · 结果仅适用于本次复测范围</p>}
                   {detail?.run.quality && (
                     <div className="mt-1 space-y-0.5 text-xs">
-                      <p>通过 {detail.run.passed ?? 0} · 失败 {detail.run.failed ?? 0} · 证据不足 {detail.run.quality.inconclusive} · 仅诊断 {detail.run.quality.observation}</p>
-                      <p className="text-default-500">未执行 {detail.run.quality.unexecuted} · 豁免 {detail.run.quality.exempt}</p>
+                      <p>勾选 {detail.run.quality.selection.total} · 自动闸门 {detail.run.quality.gates.total} · 实际执行 {detail.run.quality.selection.executed + detail.run.quality.gates.executed}（含闸门 {detail.run.quality.gates.executed}） · 计分 {detail.run.assessed ?? 0}</p>
+                      <p>勾选结果 · 通过 {detail.run.quality.selection.passed} · 失败 {detail.run.quality.selection.failed} · 证据不足 {detail.run.quality.selection.inconclusive} · 仅诊断 {detail.run.quality.selection.observation} · 未执行 {detail.run.quality.selection.unexecuted} · 豁免 {detail.run.quality.selection.exempt}</p>
                       {detail.run.quality.limitation && <p className="text-warning">{detail.run.quality.limitation}</p>}
                       {!!detail.run.quality.critical_failures?.length && <p className="text-danger">必过项失败 · {detail.run.quality.critical_failures.join("、")}</p>}
                       {!!detail.run.quality.performance_failures?.length && <p className="text-danger">性能不达标 · {detail.run.quality.performance_failures.join("、")}</p>}
@@ -358,18 +358,18 @@ export default function RunDetailDrawer({
                       const hasFormatWarning = row.status === "passed" && Boolean(row.defects) && row.defects !== "[]";
                       const preserveReport = row.case_id === "M-30" && preserveVideoReport;
                       const latestRecheck = attemptsByCase.get(row.case_id)?.filter((attempt) => attempt.attempt_no > 0).slice(-1)[0];
-                      return <div key={row.id} className="rounded-medium border border-default-100">
+                      return <div key={row.case_id} className="rounded-medium border border-default-100">
                         <div
                           className="grid cursor-pointer grid-cols-[68px_76px_minmax(0,1fr)_auto] items-center gap-2 px-2 py-2 text-sm hover:bg-default-50 max-sm:grid-cols-[68px_minmax(0,1fr)_auto]"
                           onClick={() => setExpanded((prev) => {
                             const next = new Set(prev);
-                            if (next.has(row.id)) next.delete(row.id);
-                            else next.add(row.id);
+                            if (next.has(row.case_id)) next.delete(row.case_id);
+                            else next.add(row.case_id);
                             return next;
                           })}
                         >
-                          <Chip size="sm" variant="flat" color={caseColor[row.status]} className="h-5 justify-center text-[10px]">{assessment ?? caseLabel[row.status]}</Chip>
-                          <span className="font-mono text-xs text-default-400">{row.case_id}</span>
+                          <Chip size="sm" variant="flat" color={caseColor[row.result_status ?? row.status] ?? caseColor[row.status]} className="h-5 justify-center text-[10px]">{row.result_status && (["succeeded", "failed", "aborted"].includes(detail.run.status) || !["pending", "running"].includes(row.status)) ? ({unexecuted: "未执行", observation: "仅诊断", inconclusive: "证据不足", exempt: "豁免", passed: "通过", failed: "失败"}[row.result_status]) : (assessment ?? caseLabel[row.status])}</Chip>
+                          <span className="font-mono text-xs text-default-400">{row.case_id}{row.automatic_gate ? " · 闸门" : ""}</span>
                           <div className="flex min-w-0 items-center gap-2">
                             {["succeeded", "failed", "aborted"].includes(detail.run.status) && row.level !== "gate" && row.group !== "gate" &&
                               <span onClick={(event) => event.stopPropagation()}>
@@ -385,11 +385,11 @@ export default function RunDetailDrawer({
                             <Chip size="sm" variant="bordered" color={row.level === "P0" ? "danger" : "default"} className="h-5 text-[10px]">{levelNote[row.level] ?? row.level}</Chip>
                             {hasFormatWarning && <Chip size="sm" variant="flat" color="warning" className="h-5 text-[10px]">格式警告</Chip>}
                             {row.duration_ms > 0 && <span className="text-xs text-default-300">{Math.round(row.duration_ms / 1000)}s</span>}
-                            <span className="text-xs text-default-400">{expanded.has(row.id) ? "▲" : "▼"}</span>
+                            <span className="text-xs text-default-400">{expanded.has(row.case_id) ? "▲" : "▼"}</span>
                           </div>
-                          {row.summary && <p className={`col-span-full text-xs text-default-400 ${expanded.has(row.id) ? "break-words" : "truncate"}`}>{row.summary}</p>}
+                          {row.summary && <p className={`col-span-full text-xs text-default-400 ${expanded.has(row.case_id) ? "break-words" : "truncate"}`}>{row.summary}</p>}
                         </div>
-                        {expanded.has(row.id) && (
+                        {expanded.has(row.case_id) && (
                           <>
                             {["succeeded", "failed", "aborted"].includes(detail.run.status) && (
                               <div className="flex flex-wrap items-center gap-3 border-t border-default-100 px-2 py-2">

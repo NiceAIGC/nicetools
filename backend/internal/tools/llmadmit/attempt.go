@@ -330,11 +330,12 @@ func attemptsToCase(row CaseResult, attempt *CaseAttempt) CaseResult {
 }
 
 // customExportRows 按 case -> attempt id 映射选择历史结果；缺省取当前。
-func (m *Module) customExportRows(runID string, sources map[string]string, caseIDs []string) ([]CaseResult, error) {
+func (m *Module) customExportRows(run Run, sources map[string]string, caseIDs []string) ([]CaseResult, error) {
 	var rows []CaseResult
-	if err := m.db.Where("run_id = ?", runID).Order("seq ASC").Find(&rows).Error; err != nil {
+	if err := m.db.Where("run_id = ?", run.ID).Order("seq ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	rows = reconcileRunRows(run, rows)
 	if caseIDs != nil {
 		selected := make(map[string]bool, len(caseIDs))
 		for _, id := range caseIDs {
@@ -356,7 +357,7 @@ func (m *Module) customExportRows(runID string, sources map[string]string, caseI
 		return rows, nil
 	}
 	var attempts []CaseAttempt
-	if err := m.db.Where("run_id = ?", runID).Find(&attempts).Error; err != nil {
+	if err := m.db.Where("run_id = ?", run.ID).Find(&attempts).Error; err != nil {
 		return nil, err
 	}
 	byID := map[string]CaseAttempt{}
