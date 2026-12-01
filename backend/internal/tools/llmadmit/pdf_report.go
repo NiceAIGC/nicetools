@@ -96,6 +96,12 @@ func (w *pdfWriter) hero(rep report) {
 		scope += " ｜ 任务备注：" + rep.Environment.TaskNote
 	}
 	w.paragraphAt(pdfMargin, 365, scope, 8.2, 12, colorMuted)
+	if rep.RetestScope != "" {
+		w.paragraphAt(pdfMargin, 365, rep.RetestScope, 8.2, 12, colorMuted)
+	}
+	if rep.SourceRunID != "" {
+		w.paragraphAt(pdfMargin, 365, "原任务 ID："+rep.SourceRunID, 8.2, 12, colorMuted)
+	}
 	when := fmt.Sprintf("测试时间：%s ~ %s ｜ 用时 %s", stampText(rep.Environment.StartedAt), stampText(rep.Environment.EndedAt), durationText(rep.Environment.StartedAt, rep.Environment.EndedAt))
 	w.paragraphAt(pdfMargin, 365, when, 8.2, 12, colorMuted)
 	if top+94 > w.y {
@@ -123,6 +129,9 @@ func (w *pdfWriter) verdictBadge(rep report, x, y, width, height float64) {
 		w.fillRect(x+10, trackY, x+10+(width-20)*rate/100, trackY+4, fg, 2)
 	}
 	sub := "无可执行用例"
+	if rep.Summary.Inconclusive > 0 {
+		sub = "暂无已判定结果"
+	}
 	if assessed > 0 {
 		sub = fmt.Sprintf("%s · %d / %d 项通过", rep.Grade, passed, assessed)
 	}
@@ -145,9 +154,13 @@ func (w *pdfWriter) verdictPanel(rep report) {
 	}
 	w.drawText("通过率", leftX, top+8, 8, colorMuted)
 	w.drawText(rateText, leftX, top+19, 12, rateFg)
-	line := fmt.Sprintf("共 %d 项：通过 %d · 失败 %d · 能力跳过 %d · 手动跳过 %d", s.Total, s.Passed, s.Failed, s.Exempt, s.Skipped)
+	line := fmt.Sprintf("共 %d 项：通过 %d · 失败 %d · 能力跳过 %d · 手动跳过 %d", s.Total, s.Passed, s.Failed, s.Exempt, s.Skipped-s.Observation-s.Inconclusive)
 	w.drawText(w.clipUnits(line, leftW/7.2), leftX, top+38, 7.2, colorBody)
-	w.drawText("通过率 = 通过 ÷（总数 − 跳过）", leftX, top+52, 6.5, colorMuted)
+	diagnostics := s.diagnosticCounts()
+	if diagnostics == "" {
+		diagnostics = "通过率 = 通过 ÷（总数 − 跳过）"
+	}
+	w.drawText(diagnostics, leftX, top+52, 6.5, colorMuted)
 
 	stats := levelStats(rep)
 	cellW, gap := 36.0, 3.0
@@ -236,12 +249,14 @@ func (w *pdfWriter) diagnostics(rep report) {
 	} else {
 		groupsPassed := 0
 		for _, g := range s.Groups {
-			if g.Failed == 0 {
+			if g.Failed == 0 && g.Inconclusive == 0 && (g.Passed > 0 || g.Observation == 0) {
 				groupsPassed++
 			}
 		}
 		gf, gb := colorTeal, colorGreenBg
-		if len(s.Groups) == 0 || groupsPassed == 0 {
+		if s.Inconclusive > 0 && s.Failed == 0 {
+			gf, gb = colorAmber, colorAmberBg
+		} else if len(s.Groups) == 0 || groupsPassed == 0 {
 			gf, gb = colorRed, colorRedBg
 		} else if groupsPassed < len(s.Groups) {
 			gf, gb = colorAmber, colorAmberBg
@@ -321,6 +336,10 @@ func (w *pdfWriter) resultsTable(rep report) {
 		conclusion := "通过"
 		if g.Failed > 0 {
 			conclusion = "有失败项"
+		} else if g.Inconclusive > 0 {
+			conclusion = "待复核"
+		} else if g.Passed == 0 && g.Observation > 0 {
+			conclusion = "观察"
 		} else if g.Passed == 0 && g.Exempt > 0 {
 			conclusion = "部分跳过"
 		}

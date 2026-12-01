@@ -67,6 +67,8 @@ type CaseCtx struct {
 	context.Context
 	Target Target
 	Client *Client
+	// CompareChat executes the reviewed wire payload once against each side.
+	CompareChat func(map[string]any) CallResult
 	// Declared 返回能力是否被声明支持（未声明 → 对应用例豁免）。
 	Declared func(capability string) bool
 	// MediaURL 返回测试媒体（红/蓝视频等）的可公开拉取地址（带任务令牌）；

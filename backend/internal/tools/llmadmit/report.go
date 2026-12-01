@@ -15,6 +15,8 @@ const Watermark = "niceaigc.cn"
 
 // report 是导出文档结构（JSON 即此结构的序列化）。
 type report struct {
+	SourceRunID  string          `json:"source_run_id,omitempty"`
+	RetestScope  string          `json:"retest_scope,omitempty"`
 	Watermark    string          `json:"watermark"`
 	Masked       bool            `json:"masked"`
 	Brief        bool            `json:"brief,omitempty"` // 精简版：无请求/响应原文
@@ -39,18 +41,22 @@ type summary struct {
 	Failed        int            `json:"failed"`
 	Exempt        int            `json:"exempt"`
 	Skipped       int            `json:"skipped"`
+	Observation   int            `json:"observation,omitempty"`
+	Inconclusive  int            `json:"inconclusive,omitempty"`
 	FailedByLevel map[string]int `json:"failed_by_level"`
 	Groups        []groupSummary `json:"groups"`
 }
 
 type groupSummary struct {
-	Group   string `json:"group"`
-	Label   string `json:"label"`
-	Total   int    `json:"total"`
-	Passed  int    `json:"passed"`
-	Failed  int    `json:"failed"`
-	Exempt  int    `json:"exempt"`
-	Skipped int    `json:"skipped"`
+	Group        string `json:"group"`
+	Label        string `json:"label"`
+	Total        int    `json:"total"`
+	Passed       int    `json:"passed"`
+	Failed       int    `json:"failed"`
+	Exempt       int    `json:"exempt"`
+	Skipped      int    `json:"skipped"`
+	Observation  int    `json:"observation,omitempty"`
+	Inconclusive int    `json:"inconclusive,omitempty"`
 }
 
 // groupOrder 是分组展示顺序；未登记分组按字典序追加在后。
@@ -123,6 +129,9 @@ func scoreRun(run *Run, rows []CaseResult) {
 	}
 	run.PassRate = float64(passed) / float64(assessed) * 100
 	run.Grade = gradeForRate(run.PassRate)
+	if run.SourceRunID != "" {
+		run.Grade = "—"
+	}
 }
 
 // buildSummary 从用例行统计摘要。
@@ -158,6 +167,14 @@ func buildSummary(rows []CaseResult) summary {
 		case suite.StatusSkipped:
 			s.Skipped++
 			gs.Skipped++
+			switch diagnosticAssessment(row.Status, []byte(row.Metrics)) {
+			case "observation":
+				s.Observation++
+				gs.Observation++
+			case "inconclusive":
+				s.Inconclusive++
+				gs.Inconclusive++
+			}
 		}
 	}
 	for _, g := range groupOrder {
@@ -304,7 +321,31 @@ func normalizeLevel(level string) string {
 	return level
 }
 
-// verdictText 按级别统计未通过项；全部通过时为「0 项未通过」。
+func diagnosticInconclusive(status string, metrics []byte) bool {
+	return diagnosticAssessment(status, metrics) == "inconclusive"
+}
+
+func diagnosticAssessment(status string, metrics []byte) string {
+	if status != suite.StatusSkipped || len(metrics) == 0 {
+		return ""
+	}
+	var marker struct {
+		Assessment string `json:"assessment"`
+	}
+	if json.Unmarshal(metrics, &marker) != nil {
+		return ""
+	}
+	return marker.Assessment
+}
+
+func annotateInconclusive(verdict string, count int) string {
+	if count == 0 {
+		return verdict
+	}
+	return fmt.Sprintf("%s · %d 项证据不足", verdict, count)
+}
+
+// verdictText 按级别统计未通过项。
 func verdictText(counts map[string]int) string {
 	total := 0
 	for _, n := range counts {
@@ -356,6 +397,15 @@ func enrichEvidence(raw string, baseURL string, masked bool) json.RawMessage {
 }
 
 // buildReport 装配单任务导出；channel 非空时覆盖任务上的渠道名。
+const retestScopeNote = "结果仅适用于本次复测范围，不代表整套准入通过"
+
+func retestVerdict(run Run, verdict string) string {
+	if run.SourceRunID != "" && verdict != "" && verdict != "无效" {
+		return "本次复测范围 · " + verdict
+	}
+	return verdict
+}
+
 func (m *Module) buildReport(run Run, rows []CaseResult, masked bool, channel string, brief ...bool) report {
 	presetName := m.presetName(run.Suite, run.Preset)
 	if run.Preset == "" && run.LegacyTier != "" {
@@ -379,6 +429,11 @@ func (m *Module) buildReport(run Run, rows []CaseResult, masked bool, channel st
 			CreatedBy:  run.CreatedBy,
 			Timezone:   "Asia/Shanghai (UTC+08:00)",
 		},
+	}
+	if run.SourceRunID != "" {
+		rep.SourceRunID = run.SourceRunID
+		rep.RetestScope = retestScopeNote
+		rep.Environment.PresetName = "本次复测范围"
 	}
 	if rep.Environment.Channel == "" {
 		rep.Environment.Channel = run.Channel
@@ -409,6 +464,9 @@ func (m *Module) buildReport(run Run, rows []CaseResult, masked bool, channel st
 	} else {
 		rep.Grade = "—"
 	}
+	if rep.RetestScope != "" {
+		rep.Grade = "—"
+	}
 	return rep
 }
 
@@ -426,8 +484,13 @@ func (m *Module) buildMergedReport(runs []Run, rowsByID map[string][]CaseResult,
 			}
 		}
 	}
+	rep.SourceRunID = ""
+	rep.RetestScope = ""
 	rep.Merged = []mergedRun{}
 	for _, run := range runs {
+		if run.SourceRunID != "" {
+			rep.RetestScope = "合并报告含复测结果，按报告所列范围解读"
+		}
 		item := mergedRun{ID: run.ID, Preset: run.Preset, PresetName: m.presetName(run.Suite, run.Preset), Verdict: run.Verdict}
 		if run.FinishedAt != nil {
 			item.FinishedAt = run.FinishedAt.In(reportLocation).Format(time.RFC3339)
@@ -437,6 +500,11 @@ func (m *Module) buildMergedReport(runs []Run, rowsByID map[string][]CaseResult,
 	byKey := map[string]CaseResult{}
 	for _, run := range runs {
 		for _, row := range rowsByID[run.ID] {
+			if run.SourceRunID != "" && row.Status != suite.StatusPassed && row.Status != suite.StatusFailed {
+				if prior, exists := byKey[row.CaseID]; exists && (prior.Status == suite.StatusPassed || prior.Status == suite.StatusFailed) {
+					continue
+				}
+			}
 			byKey[row.CaseID] = row
 		}
 	}
@@ -464,7 +532,11 @@ func (m *Module) buildMergedReport(runs []Run, rowsByID map[string][]CaseResult,
 	} else {
 		rep.Grade = "—"
 	}
-	rep.Verdict = mergedVerdict(rep.Cases)
+	rep.Verdict = summaryVerdict(rep.Summary)
+	if rep.RetestScope != "" {
+		rep.Grade = "—"
+		rep.Environment.PresetName = "合并结果范围"
+	}
 	return rep
 }
 
@@ -494,15 +566,22 @@ func (m *Module) presetName(suiteID, preset string) string {
 	return preset
 }
 
-// mergedVerdict 重算合并视图裁决：按级别统计未通过项。
-func mergedVerdict(cases []caseRow) string {
-	counts := map[string]int{}
-	for _, c := range cases {
-		if c.Status == suite.StatusFailed {
-			counts[normalizeLevel(c.Level)]++
-		}
+func summaryVerdict(s summary) string {
+	return annotateInconclusive(verdictText(s.FailedByLevel), s.Inconclusive)
+}
+
+func (s summary) diagnosticCounts() string {
+	if s.Observation == 0 && s.Inconclusive == 0 {
+		return ""
 	}
-	return verdictText(counts)
+	return fmt.Sprintf("观察 %d · 证据不足 %d", s.Observation, s.Inconclusive)
+}
+
+func optionalReportJSON(raw string) json.RawMessage {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return json.RawMessage(raw)
 }
 
 // reportRows 把用例行转为导出结构；masked 时脱敏。
@@ -533,7 +612,7 @@ func reportRows(rows []CaseResult, baseURL string, masked bool, docs map[string]
 			Status: row.Status, Summary: row.Summary, HTTPStatus: row.HTTPStatus,
 			RequestID: row.RequestID, DurationMs: row.DurationMs, Retries: row.Retries,
 			Doc:     docs[row.CaseID],
-			Metrics: json.RawMessage(row.Metrics), Defects: json.RawMessage(row.Defects),
+			Metrics: optionalReportJSON(row.Metrics), Defects: optionalReportJSON(row.Defects),
 			EvidenceSHA: row.EvidenceSHA,
 		}
 		// 证据原文（含 curl 示例）只进「详细且未脱敏」的报告；
@@ -654,6 +733,13 @@ func renderMarkdown(rep report) string {
 		}
 		b.WriteString("\n")
 	}
+	if rep.RetestScope != "" {
+		fmt.Fprintf(&b, "\n> %s\n", rep.RetestScope)
+		if rep.SourceRunID != "" {
+			fmt.Fprintf(&b, "> 原任务 ID：%s\n", rep.SourceRunID)
+		}
+		b.WriteString("\n")
+	}
 	renderSummaryMD(&b, rep)
 	renderChartsMD(&b, rep.Cases)
 	if len(rep.Declarations) > 0 {
@@ -695,7 +781,10 @@ func renderSummaryMD(b *strings.Builder, rep report) {
 	b.WriteString("## 摘要\n\n")
 	s := rep.Summary
 	fmt.Fprintf(b, "共 **%d** 项：✅ 通过 %d · ❌ 失败 %d · ⏭ 能力跳过 %d · ⏭ 手动跳过 %d\n\n",
-		s.Total, s.Passed, s.Failed, s.Exempt, s.Skipped)
+		s.Total, s.Passed, s.Failed, s.Exempt, s.Skipped-s.Observation-s.Inconclusive)
+	if diagnostics := s.diagnosticCounts(); diagnostics != "" {
+		fmt.Fprintf(b, "%s\n\n", diagnostics)
+	}
 	if len(s.FailedByLevel) > 0 {
 		b.WriteString("未通过级别分布：")
 		for _, level := range []string{"P0", "P1", "P2", "P3"} {
@@ -705,7 +794,11 @@ func renderSummaryMD(b *strings.Builder, rep report) {
 		}
 		b.WriteString("\n\n")
 	}
-	b.WriteString("| 分组 | 用例数 | 通过 | 失败 | 能力跳过 | 手动跳过 |\n|---|---|---|---|---|---|\n")
+	skipLabel := "手动跳过"
+	if s.diagnosticCounts() != "" {
+		skipLabel = "跳过（含观察、证据不足）"
+	}
+	fmt.Fprintf(b, "| 分组 | 用例数 | 通过 | 失败 | 能力跳过 | %s |\n|---|---|---|---|---|---|\n", skipLabel)
 	for _, g := range s.Groups {
 		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d |\n", g.Label, g.Total, g.Passed, g.Failed, g.Exempt, g.Skipped)
 	}

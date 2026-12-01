@@ -238,14 +238,21 @@ func (r *Runner) applyAttempt(attempt CaseAttempt) {
 }
 
 func (r *Runner) recomputeRun(runID string) {
+	run, err := r.loadRun(runID)
+	if err != nil {
+		return
+	}
 	var rows []CaseResult
 	if err := r.db.Where("run_id = ?", runID).Find(&rows).Error; err != nil {
 		return
 	}
 	counts := map[string]int{}
+	inconclusive := 0
 	for _, row := range rows {
 		if row.Status == suite.StatusFailed {
 			counts[normalizeLevel(row.Level)]++
+		} else if diagnosticInconclusive(row.Status, []byte(row.Metrics)) {
+			inconclusive++
 		}
 	}
 	verdict := verdictText(counts)
@@ -255,7 +262,7 @@ func (r *Runner) recomputeRun(runID string) {
 	}
 	now := time.Now()
 	r.db.Model(&Run{}).Where("id = ?", runID).Updates(map[string]any{
-		"status": status, "verdict": verdict, "finished_at": &now, "stop_reason": "",
+		"status": status, "verdict": retestVerdict(run, annotateInconclusive(verdict, inconclusive)), "finished_at": &now, "stop_reason": "",
 	})
 }
 
@@ -318,10 +325,27 @@ func attemptsToCase(row CaseResult, attempt *CaseAttempt) CaseResult {
 }
 
 // customExportRows 按 case -> attempt id 映射选择历史结果；缺省取当前。
-func (m *Module) customExportRows(runID string, sources map[string]string) ([]CaseResult, error) {
+func (m *Module) customExportRows(runID string, sources map[string]string, caseIDs []string) ([]CaseResult, error) {
 	var rows []CaseResult
 	if err := m.db.Where("run_id = ?", runID).Order("seq ASC").Find(&rows).Error; err != nil {
 		return nil, err
+	}
+	if caseIDs != nil {
+		selected := make(map[string]bool, len(caseIDs))
+		for _, id := range caseIDs {
+			selected[strings.TrimSpace(id)] = true
+		}
+		filtered := rows[:0]
+		for _, row := range rows {
+			if selected[row.CaseID] {
+				filtered = append(filtered, row)
+				delete(selected, row.CaseID)
+			}
+		}
+		if len(filtered) == 0 || len(selected) != 0 {
+			return nil, service.Problem(400, "请选择当前报告中的有效用例")
+		}
+		rows = filtered
 	}
 	if len(sources) == 0 {
 		return rows, nil
@@ -336,7 +360,7 @@ func (m *Module) customExportRows(runID string, sources map[string]string) ([]Ca
 	}
 	for i := range rows {
 		if source, ok := sources[rows[i].CaseID]; ok && source != "" && source != "current" {
-			if a, ok := byID[source]; ok {
+			if a, ok := byID[source]; ok && a.CaseID == rows[i].CaseID {
 				rows[i] = attemptsToCase(rows[i], &a)
 			}
 		}

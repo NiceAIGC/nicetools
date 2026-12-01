@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   addToast,
   Button,
+  Checkbox,
   Chip,
   Divider,
   Drawer,
@@ -26,11 +27,14 @@ import {
   runDetail,
   type CaseAttemptBundle,
   type CaseRow,
+  type BatchRetest,
   type ExportDetail,
   type ExportFormat,
   type ExportType,
   type Run,
 } from "../api";
+import { useAuth } from "../../../auth/AuthContext";
+import OfficialComparison from "../OfficialComparison";
 import EvidenceDetail from "../EvidenceDetail";
 import {
   caseColor,
@@ -42,31 +46,42 @@ import {
   levelNote,
   statusColor,
   statusLabel,
+  standardDisplayName,
 } from "../lib/report";
 
 export default function RunDetailDrawer({
   run,
   onClose,
   onChanged,
+  onRetest,
 }: {
   run: Run | null;
   onClose: () => void;
   onChanged: () => void;
+  onRetest: (draft: BatchRetest) => void;
 }) {
+  const { session } = useAuth();
+  const canCompare = session?.user?.role === "admin";
   const [detail, setDetail] = useState<{ run: Run; cases: CaseRow[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [caseQuery, setCaseQuery] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [onlyFailed, setOnlyFailed] = useState(false);
   const [exportDetail, setExportDetail] = useState<ExportDetail>("brief");
   const [exportType, setExportType] = useState<ExportType>("masked");
   const [exportFormat, setExportFormat] = useState<ExportFormat>("pdf");
   const [watermark, setWatermark] = useState(true);
+  const [comparisonCase, setComparisonCase] = useState("");
   const [rechecking, setRechecking] = useState("");
   const [includeGates, setIncludeGates] = useState(false);
   const [attemptBundles, setAttemptBundles] = useState<CaseAttemptBundle[]>([]);
   const [sourceMap, setSourceMap] = useState<Record<string, string>>({});
+  const [excludedFromExport, setExcludedFromExport] = useState<Set<string>>(new Set());
+  const exportRows = detail?.cases ?? [];
+  const exportCaseIds = exportRows.filter((row) => !excludedFromExport.has(row.case_id)).map((row) => row.case_id);
+  const attemptsByCase = new Map(attemptBundles.map((bundle) => [bundle.case_id, bundle.attempts ?? []]));
 
   const refresh = useCallback(async (id: string, showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -84,9 +99,12 @@ export default function RunDetailDrawer({
     setExpanded(new Set());
     setCaseQuery("");
     setOnlyFailed(false);
+    setPicked(new Set());
     setRechecking("");
+    setComparisonCase("");
     setAttemptBundles([]);
     setSourceMap({});
+    setExcludedFromExport(new Set());
     if (!run) {
       setDetail(null);
       return;
@@ -112,6 +130,14 @@ export default function RunDetailDrawer({
     return () => clearInterval(timer);
   }, [rechecking, detail?.run.id, refresh, onChanged]);
 
+  const draftRetest = (mode: BatchRetest["mode"]) => {
+    if (!detail) return;
+    const ids = detail.cases.filter((row) =>
+      mode === "failed" ? row.status === "failed" :
+      mode === "selected" ? picked.has(row.case_id) : true
+    ).map((row) => row.case_id);
+    if (ids.length) onRetest({run: detail.run, ids, mode});
+  };
   const startRecheck = async (caseID: string) => {
     if (!detail) return;
     setRechecking(caseID);
@@ -166,13 +192,15 @@ export default function RunDetailDrawer({
                     <span className="break-all font-mono text-lg font-semibold sm:text-xl">{detail ? hostOf(detail.run.base_url) : "任务详情"}</span>
                     <span className="text-sm text-default-500">{detail?.run.model}</span>
                     {detail && <Chip size="sm" variant="flat" color={statusColor[detail.run.status]} className="h-5 text-[10px]">{statusLabel[detail.run.status]}</Chip>}
-                    {detail && <Chip size="sm" variant="flat" color={gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">评级 {gradeOf(detail.run)}</Chip>}
+                    {detail && !detail.run.source_run_id && <Chip size="sm" variant="flat" color={gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">评级 {gradeOf(detail.run)}</Chip>}
                   </div>
                   {detail && (
                     <p className="mt-1 text-xs text-default-400">
                       任务 ID：<span className="select-all font-mono text-default-500">{detail.run.id}</span> · {displayTime(detail.run.created_at)} · {detail.run.done_cases}/{detail.run.total_cases} 项
                     </p>
                   )}
+                  {detail && <p className="mt-1 break-words text-xs text-default-500">测试标准 {standardDisplayName(detail.run.suite, detail.run.suite_name)}</p>}
+                  {detail?.run.source_run_id && <p className="mt-1 text-xs text-default-600">原任务 {detail.run.source_run_id} · 结果仅适用于本次复测范围</p>}
                   {detail?.run.task_note && <p className="mt-1 text-xs text-warning">任务备注：{detail.run.task_note}</p>}
                 </div>
                 <Button size="sm" variant="light" onPress={close}>关闭</Button>
@@ -228,43 +256,83 @@ export default function RunDetailDrawer({
                   </div>
                   <details className="rounded-medium border border-default-200 px-3 py-2">
                     <summary className="cursor-pointer text-sm font-medium text-primary">按细则选择历史结果导出</summary>
-                    <p className="mt-2 text-xs text-default-400">默认使用当前最新结果；选择旧 attempt 后只影响本次导出，不修改当前报告。</p>
+                    <p className="mt-2 text-xs text-default-500">勾选要导出的用例，并选择每项使用的结果版本。</p>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <Checkbox
+                        size="sm"
+                        isDisabled={exportRows.length === 0}
+                        isSelected={exportRows.length > 0 && exportCaseIds.length === exportRows.length}
+                        isIndeterminate={exportCaseIds.length > 0 && exportCaseIds.length < exportRows.length}
+                        onValueChange={(on) => setExcludedFromExport(new Set(on ? [] : exportRows.map((row) => row.case_id)))}
+                      >
+                        全选
+                      </Checkbox>
+                      <span className="text-xs text-default-500">已选 {exportCaseIds.length} 项</span>
+                    </div>
                     <div className="mt-2 max-h-64 overflow-y-auto">
-                      {attemptBundles.map((bundle) => (
-                        <div key={bundle.case_id} className="flex flex-wrap items-center gap-2 border-b border-default-100 py-1.5 last:border-0">
-                          <span className="w-20 shrink-0 font-mono text-xs text-default-400">{bundle.case_id}</span>
-                          <span className="min-w-0 flex-1 truncate text-xs">{bundle.name}</span>
-                          <Select
-                            aria-label={`${bundle.case_id} 结果版本`}
-                            size="sm"
-                            className="w-52"
-                            selectedKeys={[sourceMap[bundle.case_id] || "current"]}
-                            onChange={(e) => setSourceMap((prev) => ({ ...prev, [bundle.case_id]: e.target.value }))}
-                          >
-                            {["current", ...(bundle.attempts ?? []).map((a) => String(a.id))].map((id) => (
-                              <SelectItem key={id} textValue={id === "current" ? "当前最新" : `历史 #${id}`}>
-                                {id === "current" ? `当前最新 · ${bundle.current.status}` : (() => {
-                                  const a = (bundle.attempts ?? []).find((x) => String(x.id) === id);
-                                  return a ? `#${a.attempt_no} ${a.status} · ${a.created_at.slice(5, 16)}` : `历史 #${id}`;
-                                })()}
-                              </SelectItem>
-                            ))}
-                          </Select>
-                        </div>
-                      ))}
+                      {exportRows.map((row) => {
+                        const id = row.case_id;
+                        const attempts = attemptsByCase.get(id) ?? [];
+                        const included = !excludedFromExport.has(id);
+                        return (
+                          <div key={id} className="flex flex-wrap items-center gap-2 border-b border-default-100 py-1.5 last:border-0">
+                            <Checkbox
+                              aria-label={`导出 ${id}`}
+                              size="sm"
+                              isSelected={included}
+                              onValueChange={(on) => setExcludedFromExport((prev) => {
+                                const next = new Set(prev);
+                                if (on) next.delete(id); else next.add(id);
+                                return next;
+                              })}
+                            >
+                              <span className="font-mono text-xs">{id}</span>
+                            </Checkbox>
+                            <span className="min-w-0 flex-1 truncate text-xs">{row.name}</span>
+                            <Select
+                              aria-label={`${id} 结果版本`}
+                              size="sm"
+                              className="w-52 max-w-full"
+                              isDisabled={!included}
+                              selectedKeys={[sourceMap[id] || "current"]}
+                              onChange={(e) => setSourceMap((prev) => ({ ...prev, [id]: e.target.value }))}
+                            >
+                              {["current", ...attempts.map((a) => String(a.id))].map((key) => {
+                                const attempt = attempts.find((a) => String(a.id) === key);
+                                return (
+                                  <SelectItem key={key} textValue={attempt ? `历史 #${key}` : "当前最新"}>
+                                    {attempt ? `#${attempt.attempt_no} ${attempt.status} · ${attempt.created_at.slice(5, 16)}` : `当前最新 · ${row.status}`}
+                                  </SelectItem>
+                                );
+                              })}
+                            </Select>
+                          </div>
+                        );
+                      })}
                     </div>
                     <div className="mt-2 flex justify-end">
                       <Button
                         size="sm"
                         color="primary"
                         variant="flat"
-                        onPress={() => window.open(exportCustomUrl(detail.run.id, sourceMap, exportType, exportFormat, exportDetail, watermark), "_blank")}
+                        isDisabled={exportCaseIds.length === 0}
+                        onPress={() => {
+                          const ids = exportCaseIds.length === exportRows.length ? undefined : exportCaseIds;
+                          window.open(exportCustomUrl(detail.run.id, sourceMap, exportType, exportFormat, exportDetail, watermark, ids), "_blank");
+                        }}
                       >
                         导出选择结果
                       </Button>
                     </div>
                   </details>
                   <Divider />
+                  {["succeeded", "failed", "aborted"].includes(detail.run.status) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button size="sm" color="primary" variant="flat" isDisabled={!failed} onPress={() => draftRetest("failed")}>复测失败项{failed ? `（${failed}）` : ""}</Button>
+                      <Button size="sm" variant="flat" isDisabled={!picked.size} onPress={() => draftRetest("selected")}>复测选中项{picked.size ? `（${picked.size}）` : ""}</Button>
+                      <Button size="sm" variant="flat" onPress={() => draftRetest("complete")}>完整复测</Button>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <Input size="sm" className="min-w-[220px] flex-1" label="筛选用例" placeholder="ID / 名称 / 说明" value={caseQuery} onValueChange={setCaseQuery} isClearable />
                     <Button size="sm" variant={onlyFailed ? "solid" : "flat"} color={onlyFailed ? "danger" : "default"} onPress={() => setOnlyFailed((v) => !v)}>
@@ -274,6 +342,7 @@ export default function RunDetailDrawer({
                   <div className="flex flex-col gap-1">
                     {cases.length === 0 && <p className="py-8 text-center text-sm text-default-400">没有匹配的用例</p>}
                     {cases.map((row) => {
+                      const assessment = row.status === "skipped" ? diagnosticAssessment(row.metrics) : undefined;
                       const hasFormatWarning = row.status === "passed" && Boolean(row.defects) && row.defects !== "[]";
                       return <div key={row.id} className="rounded-medium border border-default-100">
                         <div
@@ -285,16 +354,26 @@ export default function RunDetailDrawer({
                             return next;
                           })}
                         >
-                          <Chip size="sm" variant="flat" color={caseColor[row.status]} className="h-5 justify-center text-[10px]">{caseLabel[row.status]}</Chip>
+                          <Chip size="sm" variant="flat" color={caseColor[row.status]} className="h-5 justify-center text-[10px]">{assessment ?? caseLabel[row.status]}</Chip>
                           <span className="font-mono text-xs text-default-400">{row.case_id}</span>
-                          <span className="min-w-0 truncate">{row.name}</span>
+                          <div className="flex min-w-0 items-center gap-2">
+                            {["succeeded", "failed", "aborted"].includes(detail.run.status) && row.level !== "gate" && row.group !== "gate" &&
+                              <span onClick={(event) => event.stopPropagation()}>
+                                <Checkbox size="sm" aria-label={`选择复测 ${row.case_id}`} isSelected={picked.has(row.case_id)} onValueChange={(on) => setPicked((prev) => {
+                                  const next = new Set(prev);
+                                  if (on) next.add(row.case_id); else next.delete(row.case_id);
+                                  return next;
+                                })} />
+                              </span>}
+                            <span className="truncate">{row.name}</span>
+                          </div>
                           <div className="flex items-center gap-1">
                             <Chip size="sm" variant="bordered" color={row.level === "P0" ? "danger" : "default"} className="h-5 text-[10px]">{levelNote[row.level] ?? row.level}</Chip>
                             {hasFormatWarning && <Chip size="sm" variant="flat" color="warning" className="h-5 text-[10px]">格式警告</Chip>}
                             {row.duration_ms > 0 && <span className="text-xs text-default-300">{Math.round(row.duration_ms / 1000)}s</span>}
                             <span className="text-xs text-default-400">{expanded.has(row.id) ? "▲" : "▼"}</span>
                           </div>
-                          {row.summary && <p className="col-span-full truncate text-xs text-default-400">{row.summary}</p>}
+                          {row.summary && <p className={`col-span-full text-xs text-default-400 ${expanded.has(row.id) ? "break-words" : "truncate"}`}>{row.summary}</p>}
                         </div>
                         {expanded.has(row.id) && (
                           <>
@@ -313,9 +392,14 @@ export default function RunDetailDrawer({
                                 >
                                   复测此细则
                                 </Button>
-                                <span className="text-[11px] text-default-400">只更新当前报告，不新增顶层任务</span>
+                                {canCompare && <Button size="sm" variant="flat" aria-expanded={comparisonCase === row.case_id}
+                                  onPress={() => setComparisonCase((id) => id === row.case_id ? "" : row.case_id)}>
+                                  与官方对照
+                                </Button>}
+                                <span className="text-[11px] text-default-400">「复测此细则」会更新当前报告。</span>
                               </div>
                             )}
+                            {canCompare && <OfficialComparison key={`${detail.run.id}:${row.case_id}`} runID={detail.run.id} caseID={row.case_id} open={comparisonCase === row.case_id} />}
                             <EvidenceDetail runId={detail.run.id} row={row} />
                           </>
                         )}
@@ -330,4 +414,15 @@ export default function RunDetailDrawer({
       </DrawerContent>
     </Drawer>
   );
+}
+
+function diagnosticAssessment(raw?: string) {
+  if (!raw) return undefined;
+  try {
+    const value = JSON.parse(raw)?.assessment;
+    if (value === "inconclusive") return "证据不足";
+    if (value === "observation") return "观察";
+  } catch {
+    return undefined;
+  }
 }

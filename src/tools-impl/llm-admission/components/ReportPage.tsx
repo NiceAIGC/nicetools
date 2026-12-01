@@ -58,7 +58,7 @@ function regroupByHost(groups: DomainGroup[]): DomainGroup[] {
       if (run.channel && !item.channels.includes(run.channel)) item.channels.push(run.channel);
       if (!item.latest || run.created_at > item.latest.created_at) item.latest = run;
       const terminal = ["succeeded", "failed", "aborted"].includes(run.status);
-      if (terminal && (!item.last_completed || (run.finished_at || run.created_at) > (item.last_completed.finished_at || item.last_completed.created_at))) item.last_completed = run;
+      if (terminal && !run.source_run_id && (!item.last_completed || (run.finished_at || run.created_at) > (item.last_completed.finished_at || item.last_completed.created_at))) item.last_completed = run;
     }
   }
   return [...map.values()].map((item) => ({
@@ -82,7 +82,7 @@ function groupMatches(group: DomainGroup, query: string, status: string, model: 
   return [group.domain, group.note, ...group.hosts, ...group.models, ...group.channels, ...group.runs.map((r) => `${r.id} ${r.task_note || ""}`)].join(" ").toLowerCase().includes(q);
 }
 
-export default function ReportPage({ suites, onStats }: { suites: SuiteInfo[]; onStats?: (stats: { runs: number; active: number }) => void }) {
+export default function ReportPage({ suites, onStats, onRetest }: { suites: SuiteInfo[]; onRetest: (draft: import("../api").BatchRetest) => void; onStats?: (stats: { runs: number; active: number }) => void }) {
   const [groups, setGroups] = useState<DomainGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -162,7 +162,7 @@ export default function ReportPage({ suites, onStats }: { suites: SuiteInfo[]; o
   const activeRuns = useMemo(() => sourceGroups.reduce((n, g) => n + g.active_count, 0), [sourceGroups]);
   const failedDomains = useMemo(() => sourceGroups.filter((g) => g.last_completed?.status === "failed").length, [sourceGroups]);
   const selectedGroup = sourceGroups.find((g) => g.domain === selectedDomain) || null;
-  const selectedLatest = selectedGroup ? (selectedGroup.last_completed || selectedGroup.latest) : null;
+  const selectedLatest = selectedGroup ? (selectedGroup.runs.find((run) => ["succeeded", "failed", "aborted"].includes(run.status)) ?? selectedGroup.latest) : null;
 
   const act = async (fn: (id: string) => Promise<unknown>, id: string, message: string) => {
     try {
@@ -397,7 +397,7 @@ export default function ReportPage({ suites, onStats }: { suites: SuiteInfo[]; o
         </section>
       </div>
 
-      <RunDetailDrawer run={detail} onClose={() => setDetail(null)} onChanged={refresh} />
+      <RunDetailDrawer run={detail} onClose={() => setDetail(null)} onChanged={refresh} onRetest={onRetest} />
     </div>
   );
 }
