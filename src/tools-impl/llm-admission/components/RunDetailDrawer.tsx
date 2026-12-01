@@ -82,6 +82,7 @@ export default function RunDetailDrawer({
   const exportRows = detail?.cases ?? [];
   const exportCaseIds = exportRows.filter((row) => !excludedFromExport.has(row.case_id)).map((row) => row.case_id);
   const attemptsByCase = new Map(attemptBundles.map((bundle) => [bundle.case_id, bundle.attempts ?? []]));
+  const preserveVideoReport = detail?.run.suite.startsWith("k3.1-pro-v2");
 
   const refresh = useCallback(async (id: string, showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -273,6 +274,7 @@ export default function RunDetailDrawer({
                       {exportRows.map((row) => {
                         const id = row.case_id;
                         const attempts = attemptsByCase.get(id) ?? [];
+                        const currentLabel = preserveVideoReport && id === "M-30" ? "原报告" : "当前最新";
                         const included = !excludedFromExport.has(id);
                         return (
                           <div key={id} className="flex flex-wrap items-center gap-2 border-b border-default-100 py-1.5 last:border-0">
@@ -300,8 +302,8 @@ export default function RunDetailDrawer({
                               {["current", ...attempts.map((a) => String(a.id))].map((key) => {
                                 const attempt = attempts.find((a) => String(a.id) === key);
                                 return (
-                                  <SelectItem key={key} textValue={attempt ? `历史 #${key}` : "当前最新"}>
-                                    {attempt ? `#${attempt.attempt_no} ${attempt.status} · ${attempt.created_at.slice(5, 16)}` : `当前最新 · ${row.status}`}
+                                  <SelectItem key={key} textValue={attempt ? `历史 #${key}` : currentLabel}>
+                                    {attempt ? `#${attempt.attempt_no} ${attempt.status} · ${attempt.created_at.slice(5, 16)}` : `${currentLabel} · ${row.status}`}
                                   </SelectItem>
                                 );
                               })}
@@ -344,6 +346,8 @@ export default function RunDetailDrawer({
                     {cases.map((row) => {
                       const assessment = row.status === "skipped" ? diagnosticAssessment(row.metrics) : undefined;
                       const hasFormatWarning = row.status === "passed" && Boolean(row.defects) && row.defects !== "[]";
+                      const preserveReport = row.case_id === "M-30" && preserveVideoReport;
+                      const latestRecheck = preserveReport ? attemptsByCase.get(row.case_id)?.filter((attempt) => attempt.attempt_no > 0).slice(-1)[0] : undefined;
                       return <div key={row.id} className="rounded-medium border border-default-100">
                         <div
                           className="grid cursor-pointer grid-cols-[68px_76px_minmax(0,1fr)_auto] items-center gap-2 px-2 py-2 text-sm hover:bg-default-50 max-sm:grid-cols-[68px_minmax(0,1fr)_auto]"
@@ -396,9 +400,10 @@ export default function RunDetailDrawer({
                                   onPress={() => setComparisonCase((id) => id === row.case_id ? "" : row.case_id)}>
                                   与官方对照
                                 </Button>}
-                                <span className="text-[11px] text-default-400">「复测此细则」会更新当前报告。</span>
+                                <span className="text-[11px] text-default-400">{preserveReport ? "复测结果单独保存，原报告保留初测裁决。" : "「复测此细则」会更新当前报告。"}</span>
                               </div>
                             )}
+                            {latestRecheck && <p className="px-2 py-1 text-xs text-default-600">复测 #{latestRecheck.attempt_no} · {latestRecheck.summary}</p>}
                             {canCompare && <OfficialComparison key={`${detail.run.id}:${row.case_id}`} runID={detail.run.id} caseID={row.case_id} open={comparisonCase === row.case_id} />}
                             <EvidenceDetail runId={detail.run.id} row={row} />
                           </>

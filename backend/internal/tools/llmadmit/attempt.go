@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"nicetools/backend/internal/service"
+	"nicetools/backend/internal/tools/llmadmit/k3"
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
 
@@ -116,9 +117,11 @@ func (r *Runner) runCaseAttempt(runID, caseID string, target suite.Case, attempt
 	}
 	run, err := r.loadRun(runID)
 	if err != nil {
-		r.finishAttempt(attempt, suite.Outcome{Status: suite.StatusFailed, Summary: "任务不存在"})
+		r.finishAttempt(attempt, suite.Outcome{Status: suite.StatusFailed, Summary: "任务不存在"}, false)
 		return
 	}
+	// The corrected video criterion belongs to this attempt, never to the stored initial verdict.
+	preserveReport := caseID == "M-30" && k3.IsProSuite(run.Suite) && run.Suite != k3.ProSuiteID
 	start := time.Now()
 	attempt.Status, attempt.StartedAt = "running", &start
 	r.db.Save(&attempt)
@@ -160,7 +163,9 @@ func (r *Runner) runCaseAttempt(runID, caseID string, target suite.Case, attempt
 				finished := time.Now()
 				attempt.FinishedAt = &finished
 				attempt.DurationMs = finished.Sub(start).Milliseconds()
-				attempt.AttemptNo = 0 // not applied to current result
+				if !preserveReport {
+					attempt.AttemptNo = 0 // not applied to current result
+				}
 				r.db.Save(&attempt)
 				return
 			}
@@ -176,10 +181,10 @@ func (r *Runner) runCaseAttempt(runID, caseID string, target suite.Case, attempt
 		}()
 		out = target.Run(caseCtx)
 	}()
-	r.finishAttempt(attempt, out)
+	r.finishAttempt(attempt, out, !preserveReport)
 }
 
-func (r *Runner) finishAttempt(attempt CaseAttempt, out suite.Outcome) {
+func (r *Runner) finishAttempt(attempt CaseAttempt, out suite.Outcome, updateReport bool) {
 	if out.Status == "" || out.Status == suite.StatusRunning {
 		out.Status = suite.StatusFailed
 		out.Summary = "复测未产出结论"
@@ -211,7 +216,7 @@ func (r *Runner) finishAttempt(attempt CaseAttempt, out suite.Outcome) {
 		attempt.Retries += ev.Retries
 	}
 	r.db.Save(&attempt)
-	if attempt.AttemptNo > 0 {
+	if updateReport && attempt.AttemptNo > 0 {
 		r.applyAttempt(attempt)
 	}
 }
