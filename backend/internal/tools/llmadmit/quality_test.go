@@ -35,12 +35,17 @@ func TestQualityUsesCatalogScopeAndKeepsAdmissionSeparate(t *testing.T) {
 		{CaseID: "B-12K", Group: suite.GroupLatency, Level: "P2", Status: suite.StatusPassed, Metrics: "{\"admission_observation\":true}"},
 		{CaseID: "M-43", Group: suite.GroupFormat, Level: "P1", Status: suite.StatusFailed},
 		{CaseID: "M-39", Group: suite.GroupFormat, Level: "P2", Status: suite.StatusSkipped, Metrics: "{\"assessment\":\"inconclusive\"}"},
+		{CaseID: "F-08", Group: suite.GroupFormat, Level: "P2", Status: suite.StatusSkipped, HTTPStatus: 200, EvidenceSHA: sha256Of("diagnostic evidence")},
+		{CaseID: "M-30", Group: suite.GroupFormat, Level: "P2", Status: suite.StatusExempt},
+		{CaseID: "M-31", Group: suite.GroupFormat, Level: "P2", Status: suite.StatusSkipped},
+		{CaseID: "M-27", Group: suite.GroupFormat, Level: "P2", Status: "pending"},
 	}
 	for i := 0; i < 44; i++ {
 		rows = append(rows, CaseResult{CaseID: fmt.Sprint(i), Group: suite.GroupFormat, Level: "P2", Status: suite.StatusPassed})
 	}
 	s := scoreRun(&run, rows)
 	if run.Grade != "A+" || s.Passed != 45 || s.Failed != 2 || s.Inconclusive != 1 || admissionSummary(rows).Failed != 1 ||
+		run.Quality.Observation != 1 || run.Quality.Unexecuted != 2 || run.Quality.Exempt != 1 ||
 		strings.Join(run.Quality.CriticalFailures, ",") != "M-43" ||
 		strings.Join(run.Quality.PerformanceFailures, ",") != "B-4K" || run.Quality.Limitation == "" {
 		t.Fatalf("unexpected run %+v quality %+v summary %+v", run, run.Quality, s)

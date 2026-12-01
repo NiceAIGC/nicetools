@@ -54,6 +54,9 @@ export interface Run {
   quality?: {
     scope: string;
     inconclusive: number;
+    observation: number;
+    unexecuted: number;
+    exempt: number;
     critical_failures?: string[];
     performance_failures?: string[];
     original_grade?: string;
@@ -97,7 +100,7 @@ export interface CaseRow {
   name: string;
   level: string;
   status: "pending" | "running" | "passed" | "failed" | "exempt" | "skipped";
-  score_status?: "passed" | "failed" | "inconclusive";
+  score_status?: "passed" | "failed" | "inconclusive" | "observation";
   http_status: number;
   duration_ms: number;
   retries: number;

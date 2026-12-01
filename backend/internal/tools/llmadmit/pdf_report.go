@@ -131,10 +131,7 @@ func (w *pdfWriter) verdictBadge(rep report, x, y, width, height float64) {
 	if rate > 0 {
 		w.fillRect(x+10, trackY, x+10+(width-20)*rate/100, trackY+4, fg, 2)
 	}
-	sub := "无可执行用例"
-	if rep.Summary.Inconclusive > 0 {
-		sub = "暂无已判定结果"
-	}
+	sub := "暂无已判定结果"
 	if assessed > 0 {
 		sub = fmt.Sprintf("%s · %d / %d 项通过", rep.Grade, passed, assessed)
 	}
@@ -157,13 +154,12 @@ func (w *pdfWriter) verdictPanel(rep report) {
 	}
 	w.drawText("通过率", leftX, top+8, 8, colorMuted)
 	w.drawText(rateText, leftX, top+19, 12, rateFg)
-	line := fmt.Sprintf("共 %d 项：通过 %d · 失败 %d · 能力跳过 %d · 手动跳过 %d", s.Total, s.Passed, s.Failed, s.Exempt, s.Skipped-s.Observation-s.Inconclusive)
+	line := fmt.Sprintf("通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d", s.Passed, s.Failed, s.Inconclusive, s.Observation)
 	w.drawText(w.clipUnits(line, leftW/7.2), leftX, top+38, 7.2, colorBody)
-	diagnostics := s.diagnosticCounts()
-	if diagnostics == "" {
-		diagnostics = "通过率 = 通过 ÷（通过 + 失败）"
+	if rep.Quality != nil {
+		excluded := fmt.Sprintf("未执行 %d · 豁免 %d", rep.Quality.Unexecuted, rep.Quality.Exempt)
+		w.drawText(excluded, leftX, top+52, 6.5, colorMuted)
 	}
-	w.drawText(diagnostics, leftX, top+52, 6.5, colorMuted)
 
 	stats := levelStats(rep)
 	cellW, gap := 36.0, 3.0

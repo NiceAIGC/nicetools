@@ -193,7 +193,7 @@ export default function RunDetailDrawer({
                     <span className="break-all font-mono text-lg font-semibold sm:text-xl">{detail ? hostOf(detail.run.base_url) : "任务详情"}</span>
                     <span className="text-sm text-default-500">{detail?.run.model}</span>
                     {detail && <Chip size="sm" variant="flat" color={statusColor[detail.run.status]} className="h-5 text-[10px]">{statusLabel[detail.run.status]}</Chip>}
-                    {detail?.run.assessed ? <Chip size="sm" variant="flat" color={detail.run.quality?.limitation ? "warning" : gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">评级 {gradeOf(detail.run)} · {detail.run.quality?.scope || "本次测试"}</Chip> : null}
+                    {detail?.run.assessed ? <Chip size="sm" variant="flat" color={detail.run.quality?.limitation ? "warning" : gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">评级 {gradeOf(detail.run)} · {detail.run.pass_rate?.toFixed(1)}% · {detail.run.quality?.scope || "本次测试"}</Chip> : null}
                   </div>
                   {detail && (
                     <p className="mt-1 text-xs text-default-400">
@@ -204,7 +204,8 @@ export default function RunDetailDrawer({
                   {detail?.run.source_run_id && <p className="mt-1 text-xs text-default-600">原任务 {detail.run.source_run_id} · 结果仅适用于本次复测范围</p>}
                   {detail?.run.quality && (
                     <div className="mt-1 space-y-0.5 text-xs">
-                      <p>通过 {detail.run.passed ?? 0} · 失败 {detail.run.failed ?? 0} · 证据不足 {detail.run.quality.inconclusive}</p>
+                      <p>通过 {detail.run.passed ?? 0} · 失败 {detail.run.failed ?? 0} · 证据不足 {detail.run.quality.inconclusive} · 仅诊断 {detail.run.quality.observation}</p>
+                      <p className="text-default-500">未执行 {detail.run.quality.unexecuted} · 豁免 {detail.run.quality.exempt}</p>
                       {detail.run.quality.limitation && <p className="text-warning">{detail.run.quality.limitation}</p>}
                       {!!detail.run.quality.critical_failures?.length && <p className="text-danger">必过项失败 · {detail.run.quality.critical_failures.join("、")}</p>}
                       {!!detail.run.quality.performance_failures?.length && <p className="text-danger">性能不达标 · {detail.run.quality.performance_failures.join("、")}</p>}
@@ -412,7 +413,7 @@ export default function RunDetailDrawer({
                                 <span className="text-[11px] text-default-400">{preserveReport ? "复测结果单独保存，原报告保留初测裁决。" : "「复测此细则」会更新当前报告。"}</span>
                               </div>
                             )}
-                            {row.score_status && <p className="px-2 py-1 text-xs text-default-600">历史评分复核 · {{passed: "通过", failed: "未通过", inconclusive: "证据不足"}[row.score_status]}</p>}
+                            {row.score_status && <p className="px-2 py-1 text-xs text-default-600">评分说明 · {{passed: "通过", failed: "未通过", inconclusive: "证据不足", observation: "仅诊断"}[row.score_status]}</p>}
                             {latestRecheck && <p className="px-2 py-1 text-xs text-default-600">复测 #{latestRecheck.attempt_no} · {latestRecheck.score_grade ? latestRecheck.score_grade + " · 单项复测 · " : ""}{latestRecheck.summary}</p>}
                             {canCompare && <OfficialComparison key={`${detail.run.id}:${row.case_id}`} runID={detail.run.id} caseID={row.case_id} open={comparisonCase === row.case_id} />}
                             <EvidenceDetail runId={detail.run.id} row={row} />
@@ -436,7 +437,7 @@ function diagnosticAssessment(raw?: string) {
   try {
     const value = JSON.parse(raw)?.assessment;
     if (value === "inconclusive") return "证据不足";
-    if (value === "observation") return "观察";
+    if (value === "observation") return "仅诊断";
   } catch {
     return undefined;
   }

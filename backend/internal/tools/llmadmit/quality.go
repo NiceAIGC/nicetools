@@ -12,6 +12,9 @@ import (
 type qualityRating struct {
 	Scope               string   `json:"scope"`
 	Inconclusive        int      `json:"inconclusive"`
+	Observation         int      `json:"observation"`
+	Unexecuted          int      `json:"unexecuted"`
+	Exempt              int      `json:"exempt"`
 	CriticalFailures    []string `json:"critical_failures,omitempty"`
 	PerformanceFailures []string `json:"performance_failures,omitempty"`
 	OriginalGrade       string   `json:"original_grade,omitempty"`
@@ -128,6 +131,11 @@ func reviewCase(run Run, row CaseResult) (string, bool) {
 	return row.Status, false
 }
 
+var (
+	noEvidenceHash    = sha256Of("null")
+	emptyEvidenceHash = sha256Of("[]")
+)
+
 func scoreRun(run *Run, rows []CaseResult) summary {
 	q := &qualityRating{Scope: ratingScope(*run, rows)}
 	original := buildSummary(rows)
@@ -138,11 +146,23 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 		if reviewed {
 			q.HistoricalReview = true
 			row.ScoreStatus = status
+			projected[i].Status = status
 		}
-		if status == "inconclusive" {
+		switch status {
+		case suite.StatusPending, suite.StatusRunning, "":
+			q.Unexecuted++
+		case suite.StatusSkipped:
+			hasEvidence := row.HTTPStatus != 0 || (len(row.EvidenceSHA) == 64 &&
+				row.EvidenceSHA != noEvidenceHash && row.EvidenceSHA != emptyEvidenceHash)
+			if hasEvidence && diagnosticAssessment(row.Status, []byte(row.Metrics)) == "" {
+				// Older diagnostic probes kept request evidence without marking the assessment.
+				row.ScoreStatus = "observation"
+				projected[i].Metrics = `{"assessment":"observation"}`
+			}
+		case "inconclusive":
 			projected[i].Status = suite.StatusSkipped
 			projected[i].Metrics = `{"assessment":"inconclusive"}`
-		} else {
+		default:
 			projected[i].Status = status
 		}
 		if q.Scope == "单项复测" && (row.Group == suite.GroupGate || normalizeLevel(row.Level) == "gate") {
@@ -173,6 +193,9 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 		}
 	}
 	q.Inconclusive = s.Inconclusive
+	q.Observation = s.Observation
+	q.Unexecuted += s.Skipped - s.Observation - s.Inconclusive
+	q.Exempt = s.Exempt
 	switch {
 	case run.Verdict == "无效":
 		run.Grade = "—"

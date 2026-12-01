@@ -213,7 +213,7 @@ func gatePass(value, target float64, higher bool) bool {
 
 // perfVerdict counts only conclusive SLA outcomes.
 func applyPerformanceReview(metrics map[string]any, scoreStatus string) {
-	if scoreStatus == "" {
+	if scoreStatus == "" || scoreStatus == "observation" {
 		return
 	}
 	metrics["review_status"] = scoreStatus
@@ -307,6 +307,8 @@ func levelStats(rep report) map[string]levelStat {
 		switch status {
 		case "inconclusive":
 			st.inconclusive++
+		case "observation":
+			st.observation++
 		case "passed":
 			st.passed++
 		case "failed":
