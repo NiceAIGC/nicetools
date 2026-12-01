@@ -596,7 +596,7 @@ func (m *Module) exportCustom(c *gin.Context) {
 		return
 	}
 	rep := m.buildReport(run, rows, c.DefaultQuery("type", "full") == "masked", c.Query("channel"), c.Query("detail") == "brief")
-	rep.Verdict = retestVerdict(run, summaryVerdict(rep.Summary))
+	rep.Verdict = retestVerdict(run, summaryVerdict(admissionSummary(rows)))
 	if caseIDs != nil {
 		rep.Environment.PresetName = "按细则导出（" + strconv.Itoa(rep.Summary.Total) + " 项）"
 	}

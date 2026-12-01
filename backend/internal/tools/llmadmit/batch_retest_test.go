@@ -101,7 +101,7 @@ func TestBatchRetestUsesNewRunAndPreservesSource(t *testing.T) {
 	}
 	m := &Module{runner: r}
 	report := m.buildReport(final, actual, true, "", true)
-	if report.Grade != "—" || report.SourceRunID != source.ID || !strings.Contains(renderMarkdown(report), "不代表整套准入通过") {
+	if report.Grade != "A+" || report.Summary.Passed != 1 || report.Quality.Scope != "单项复测" || report.SourceRunID != source.ID || !strings.Contains(renderMarkdown(report), "不代表整套准入通过") {
 		t.Fatalf("unexpected report %+v", report)
 	}
 }

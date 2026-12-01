@@ -16,7 +16,7 @@ func Percentile(values []float64, p float64) float64 {
 	sorted := make([]float64, len(values))
 	copy(sorted, values)
 	sort.Float64s(sorted)
-	rank := int(p / 100 * float64(len(sorted)))
+	rank := min(len(sorted), int(math.Ceil(p/100*float64(len(sorted)))))
 	if rank < 1 {
 		rank = 1
 	}

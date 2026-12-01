@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -106,6 +107,12 @@ func TestCustomExportSelectedResults(t *testing.T) {
 		q := query(format)
 		standard := request(base, q, 200)
 		custom := request(base+"/custom", q, 200)
+		if format == "pdf" {
+			// Two PDF exports may be rendered in different wall-clock seconds.
+			creationDate := regexp.MustCompile("/CreationDate ?[(]D:[^)]*[)]")
+			standard = creationDate.ReplaceAll(standard, nil)
+			custom = creationDate.ReplaceAll(custom, nil)
+		}
 		if !bytes.Equal(standard, custom) {
 			t.Fatalf("same-scope %s exports differ", format)
 		}

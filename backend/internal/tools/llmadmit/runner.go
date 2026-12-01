@@ -539,22 +539,14 @@ func (r *Runner) loop(ctx context.Context, runID string) {
 	// 裁决不写「是否通过」，按级别统计未通过项（P0×n、P1×n …）。
 	var rows []CaseResult
 	r.db.Where("run_id = ?", runID).Find(&rows)
-	total := map[string]int{}
-	inconclusive := 0
-	for _, row := range rows {
-		if row.Status == suite.StatusFailed {
-			total[normalizeLevel(row.Level)]++
-		} else if diagnosticInconclusive(row.Status, []byte(row.Metrics)) {
-			inconclusive++
-		}
-	}
-	verdict := verdictText(total)
+	admission := admissionSummary(rows)
+	verdict := summaryVerdict(admission)
 	status := runSucceeded
-	if verdict != "0 项未通过" {
+	if admission.Failed > 0 {
 		status = runFailed
 	}
 	// 未通过原因已由 verdict 与缺陷清单表达，不再重复写入说明行。
-	r.finish(runID, status, retestVerdict(run, annotateInconclusive(verdict, inconclusive)), "")
+	r.finish(runID, status, retestVerdict(run, verdict), "")
 }
 
 // markPaused 持久化暂停终态；短暂 SQLite 锁冲突时重试，避免任务永远停在 pausing。

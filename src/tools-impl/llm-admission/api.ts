@@ -51,6 +51,15 @@ export interface Run {
   assessed?: number;
   pass_rate?: number;
   grade?: string;
+  quality?: {
+    scope: string;
+    inconclusive: number;
+    critical_failures?: string[];
+    performance_failures?: string[];
+    original_grade?: string;
+    historical_review?: boolean;
+    limitation?: string;
+  };
   progress?: {
     case_id: string;
     case_name: string;
@@ -88,6 +97,7 @@ export interface CaseRow {
   name: string;
   level: string;
   status: "pending" | "running" | "passed" | "failed" | "exempt" | "skipped";
+  score_status?: "passed" | "failed" | "inconclusive";
   http_status: number;
   duration_ms: number;
   retries: number;
@@ -101,6 +111,7 @@ export interface CaseAttempt {
   run_id: string;
   case_id: string;
   attempt_no: number;
+  score_grade?: string;
   source: "original" | "recheck" | string;
   status: string;
   http_status: number;

@@ -173,13 +173,13 @@ export default function RunDetailDrawer({
     if (!detail) return [];
     const q = caseQuery.trim().toLowerCase();
     return detail.cases.filter((row) => {
-      if (onlyFailed && row.status !== "failed") return false;
+      if (onlyFailed && (row.score_status ?? row.status) !== "failed") return false;
       if (!q) return true;
       return `${row.case_id} ${row.name} ${row.summary}`.toLowerCase().includes(q);
     });
   }, [detail, caseQuery, onlyFailed]);
 
-  const failed = detail?.cases.filter((row) => row.status === "failed").length ?? 0;
+  const failed = detail?.cases.filter((row) => (row.score_status ?? row.status) === "failed").length ?? 0;
   return (
     <Drawer isOpen={!!run} onOpenChange={(open) => { if (!open) onClose(); }} placement="right" size="5xl" scrollBehavior="inside" classNames={{ base: "w-full sm:max-w-6xl", body: "gap-4" }}>
       <DrawerContent>
@@ -193,7 +193,7 @@ export default function RunDetailDrawer({
                     <span className="break-all font-mono text-lg font-semibold sm:text-xl">{detail ? hostOf(detail.run.base_url) : "任务详情"}</span>
                     <span className="text-sm text-default-500">{detail?.run.model}</span>
                     {detail && <Chip size="sm" variant="flat" color={statusColor[detail.run.status]} className="h-5 text-[10px]">{statusLabel[detail.run.status]}</Chip>}
-                    {detail && !detail.run.source_run_id && <Chip size="sm" variant="flat" color={gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">评级 {gradeOf(detail.run)}</Chip>}
+                    {detail?.run.assessed ? <Chip size="sm" variant="flat" color={detail.run.quality?.limitation ? "warning" : gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">评级 {gradeOf(detail.run)} · {detail.run.quality?.scope || "本次测试"}</Chip> : null}
                   </div>
                   {detail && (
                     <p className="mt-1 text-xs text-default-400">
@@ -202,6 +202,15 @@ export default function RunDetailDrawer({
                   )}
                   {detail && <p className="mt-1 break-words text-xs text-default-500">测试标准 {standardDisplayName(detail.run.suite, detail.run.suite_name)}</p>}
                   {detail?.run.source_run_id && <p className="mt-1 text-xs text-default-600">原任务 {detail.run.source_run_id} · 结果仅适用于本次复测范围</p>}
+                  {detail?.run.quality && (
+                    <div className="mt-1 space-y-0.5 text-xs">
+                      <p>通过 {detail.run.passed ?? 0} · 失败 {detail.run.failed ?? 0} · 证据不足 {detail.run.quality.inconclusive}</p>
+                      {detail.run.quality.limitation && <p className="text-warning">{detail.run.quality.limitation}</p>}
+                      {!!detail.run.quality.critical_failures?.length && <p className="text-danger">必过项失败 · {detail.run.quality.critical_failures.join("、")}</p>}
+                      {!!detail.run.quality.performance_failures?.length && <p className="text-danger">性能不达标 · {detail.run.quality.performance_failures.join("、")}</p>}
+                      {detail.run.quality.historical_review && <p className="text-default-500">历史只读复核 · 原评级 {detail.run.quality.original_grade}，依据留档证据重算评分</p>}
+                    </div>
+                  )}
                   {detail?.run.task_note && <p className="mt-1 text-xs text-warning">任务备注：{detail.run.task_note}</p>}
                 </div>
                 <Button size="sm" variant="light" onPress={close}>关闭</Button>
@@ -347,7 +356,7 @@ export default function RunDetailDrawer({
                       const assessment = row.status === "skipped" ? diagnosticAssessment(row.metrics) : undefined;
                       const hasFormatWarning = row.status === "passed" && Boolean(row.defects) && row.defects !== "[]";
                       const preserveReport = row.case_id === "M-30" && preserveVideoReport;
-                      const latestRecheck = preserveReport ? attemptsByCase.get(row.case_id)?.filter((attempt) => attempt.attempt_no > 0).slice(-1)[0] : undefined;
+                      const latestRecheck = attemptsByCase.get(row.case_id)?.filter((attempt) => attempt.attempt_no > 0).slice(-1)[0];
                       return <div key={row.id} className="rounded-medium border border-default-100">
                         <div
                           className="grid cursor-pointer grid-cols-[68px_76px_minmax(0,1fr)_auto] items-center gap-2 px-2 py-2 text-sm hover:bg-default-50 max-sm:grid-cols-[68px_minmax(0,1fr)_auto]"
@@ -403,7 +412,8 @@ export default function RunDetailDrawer({
                                 <span className="text-[11px] text-default-400">{preserveReport ? "复测结果单独保存，原报告保留初测裁决。" : "「复测此细则」会更新当前报告。"}</span>
                               </div>
                             )}
-                            {latestRecheck && <p className="px-2 py-1 text-xs text-default-600">复测 #{latestRecheck.attempt_no} · {latestRecheck.summary}</p>}
+                            {row.score_status && <p className="px-2 py-1 text-xs text-default-600">历史评分复核 · {{passed: "通过", failed: "未通过", inconclusive: "证据不足"}[row.score_status]}</p>}
+                            {latestRecheck && <p className="px-2 py-1 text-xs text-default-600">复测 #{latestRecheck.attempt_no} · {latestRecheck.score_grade ? latestRecheck.score_grade + " · 单项复测 · " : ""}{latestRecheck.summary}</p>}
                             {canCompare && <OfficialComparison key={`${detail.run.id}:${row.case_id}`} runID={detail.run.id} caseID={row.case_id} open={comparisonCase === row.case_id} />}
                             <EvidenceDetail runId={detail.run.id} row={row} />
                           </>

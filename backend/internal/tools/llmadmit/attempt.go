@@ -251,23 +251,15 @@ func (r *Runner) recomputeRun(runID string) {
 	if err := r.db.Where("run_id = ?", runID).Find(&rows).Error; err != nil {
 		return
 	}
-	counts := map[string]int{}
-	inconclusive := 0
-	for _, row := range rows {
-		if row.Status == suite.StatusFailed {
-			counts[normalizeLevel(row.Level)]++
-		} else if diagnosticInconclusive(row.Status, []byte(row.Metrics)) {
-			inconclusive++
-		}
-	}
-	verdict := verdictText(counts)
+	admission := admissionSummary(rows)
+	verdict := summaryVerdict(admission)
 	status := runSucceeded
-	if verdict != "0 项未通过" {
+	if admission.Failed > 0 {
 		status = runFailed
 	}
 	now := time.Now()
 	r.db.Model(&Run{}).Where("id = ?", runID).Updates(map[string]any{
-		"status": status, "verdict": retestVerdict(run, annotateInconclusive(verdict, inconclusive)), "finished_at": &now, "stop_reason": "",
+		"status": status, "verdict": retestVerdict(run, verdict), "finished_at": &now, "stop_reason": "",
 	})
 }
 
@@ -291,6 +283,14 @@ func (m *Module) runCaseAttempts(runID string) ([]map[string]any, error) {
 	byCase := map[string][]CaseAttempt{}
 	for _, a := range attempts {
 		a.Evidence = ""
+		if a.AttemptNo > 0 {
+			switch a.Status {
+			case suite.StatusPassed:
+				a.ScoreGrade = gradeForRate(100)
+			case suite.StatusFailed:
+				a.ScoreGrade = gradeForRate(0)
+			}
+		}
 		byCase[a.CaseID] = append(byCase[a.CaseID], a)
 	}
 	out := make([]map[string]any, 0, len(rows))

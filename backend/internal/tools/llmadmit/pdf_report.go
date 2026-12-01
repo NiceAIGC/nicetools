@@ -120,6 +120,9 @@ func (w *pdfWriter) verdictBadge(rep report, x, y, width, height float64) {
 		fg, bg = rateColors(rate)
 		value = fmt.Sprintf("%.1f%%", rate)
 	}
+	if rep.Quality != nil && rep.Quality.Limitation != "" {
+		fg, bg = verdictColors("未通过")
+	}
 	w.panelRect(x, y, x+width, y+height, bg, fg, 8, 1.1)
 	w.drawText("通过率", x+10, y+7, 6.5, colorMuted)
 	w.drawText(value, x+10, y+18, 20, fg)
@@ -158,7 +161,7 @@ func (w *pdfWriter) verdictPanel(rep report) {
 	w.drawText(w.clipUnits(line, leftW/7.2), leftX, top+38, 7.2, colorBody)
 	diagnostics := s.diagnosticCounts()
 	if diagnostics == "" {
-		diagnostics = "通过率 = 通过 ÷（总数 − 跳过）"
+		diagnostics = "通过率 = 通过 ÷（通过 + 失败）"
 	}
 	w.drawText(diagnostics, leftX, top+52, 6.5, colorMuted)
 
@@ -180,6 +183,11 @@ func (w *pdfWriter) verdictPanel(rep report) {
 		w.drawText(countText, x+5, top+42, 5.8, colorMuted)
 	}
 	w.y = top + height + 12
+	if rep.Quality != nil {
+		for _, line := range rep.Quality.notes() {
+			w.textColor(line, 8, 12, colorBody)
+		}
+	}
 }
 
 // diagnostics 是「评测诊断」四张数字卡。
@@ -275,7 +283,7 @@ func (w *pdfWriter) diagnostics(rep report) {
 	}
 	w.y = top + 62
 	w.gap(6)
-	w.textColor("口径：通过率 = 通过 ÷（总数 − 跳过）；性能档位以 TTFT P50/P95、TPOT P50、E2E P90 四项门槛同时达标为准。", 7, 10, colorFaint)
+	w.textColor("口径：通过率 = 通过 ÷（通过 + 失败）。性能通过须满足原有 SLA，缺少有效时延样本时显示证据不足。", 7, 10, colorFaint)
 	w.gap(2)
 }
 
@@ -572,6 +580,7 @@ func (w *pdfWriter) performanceSection(rows []performanceRow) {
 func (w *pdfWriter) perfBanner(rows []performanceRow) {
 	total, allPass, failedByGate := perfVerdict(rows)
 	if total == 0 {
+		w.textColor("性能 SLA：暂无可判定档位", 8, 12, colorMuted)
 		return
 	}
 	fg, bg := colorGreen, colorGreenBg
@@ -580,7 +589,10 @@ func (w *pdfWriter) perfBanner(rows []performanceRow) {
 	} else if allPass < total {
 		fg, bg = colorAmber, colorAmberBg
 	}
-	text := fmt.Sprintf("%d 档中 %d 档四项延迟全部达标", total, allPass)
+	text := fmt.Sprintf("性能 SLA：%d 档可判定 · %d 档达标 · %d 档证据不足", total, allPass, len(rows)-total)
+	if total < len(rows) && allPass == total {
+		fg, bg = colorAmber, colorAmberBg
+	}
 	if allPass < total {
 		details := []string{}
 		for i, gate := range perfLatencyGates {
@@ -641,7 +653,7 @@ func (w *pdfWriter) scenarioCard(row performanceRow) {
 		{"并发 × 样本", numberText(m, "concurrency", 0) + " × " + numberText(m, "samples", 0)},
 		{"输入 tokens", benchmarkInputText(m)},
 		{"成功率", percentMetricText(m, "success_rate_percent")},
-		{"缓存命中", percentMetricText(m, "cache_hit_rate_percent")},
+		{"有效样本", numberText(m, "ttft_samples", 0) + " / " + numberText(m, "tpot_samples", 0) + " / " + numberText(m, "e2e_samples", 0)},
 		{"输出预算", numberText(m, "output_budget_tokens", 0) + " tok"},
 		{"测试耗时", shortDuration(numberMetricValue(m, "duration_ms"))},
 	}
@@ -653,7 +665,7 @@ func (w *pdfWriter) scenarioCard(row performanceRow) {
 
 	tableX := x + 248
 	tableW := width - 260
-	w.drawText("延迟统计（TTFT/E2E 秒，TPOT ms）", tableX, top+30, 7, colorMuted)
+	w.drawText("延迟统计（有效样本依次为 TTFT / TPOT / E2E）", tableX, top+30, 7, colorMuted)
 	percentiles := []struct {
 		label    string
 		p50, p95 float64

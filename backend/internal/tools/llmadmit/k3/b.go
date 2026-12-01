@@ -60,12 +60,12 @@ const benchmarkMaxTokens = 4096
 func bRunScenario(c *suite.CaseCtx, sc bScenario) suite.Outcome {
 	prompt, actualTokens, err := fillPrompt(c, sc.tokens)
 	if err != nil {
-		return sFailure(sc.id+" 输入校准失败", nil, nil, []suite.Defect{{Level: "P1", Expect: "可用 token 校准", Actual: err.Error(), Attribution: "gateway"}})
+		return pendingAudit(sc.id + " 输入校准失败：" + err.Error())
 	}
 	started := time.Now()
 	minTTFT := bMinLatency(c)
 	if sControlled(c) {
-		return sOutcome(sc.id+" 已按控制信号收尾", map[string]any{"calibrated_input_tokens": actualTokens}, nil, nil)
+		return pendingAudit(sc.id + " 样本采集已中止")
 	}
 	samples, stopped := sRequests(c, sc.concurrency, sc.samples, func(i int) (string, map[string]any) {
 		body := map[string]any{
@@ -100,8 +100,10 @@ func bRunScenario(c *suite.CaseCtx, sc bScenario) suite.Outcome {
 		formatDefects = append(formatDefects, suite.Defect{Level: "P2", Expect: "所有成功样本包含 usage（TPOT/缓存可计算）", Actual: fmt.Sprintf("%d/%d 个样本缺 usage", metrics["usage_missing_samples"], metrics["cache_total_requests"]), Attribution: "gateway"})
 	}
 	metrics["usage_format_compliant"] = len(formatDefects) == 0
-	if stopped {
-		defects = append(defects, suite.Defect{Level: "P1", Expect: fmt.Sprintf("样本量≥%d", sc.samples), Actual: fmt.Sprintf("%d", len(samples)), Attribution: "client"})
+	metrics["benchmark_evidence_version"] = 1
+	if stopped || len(samples) < sc.samples {
+		metrics["assessment"] = "inconclusive"
+		return suite.Outcome{Status: suite.StatusSkipped, Summary: fmt.Sprintf("证据不足：样本 %d/%d", len(samples), sc.samples), Metrics: metrics, Evidence: evidence}
 	}
 	if successRate < 95 {
 		defects = append(defects, suite.Defect{Level: "P1", Expect: "成功率≥95%", Actual: fmt.Sprintf("%.2f%%", successRate), Attribution: "upstream"})
@@ -112,24 +114,27 @@ func bRunScenario(c *suite.CaseCtx, sc bScenario) suite.Outcome {
 	if uncontrolled > 0 {
 		defects = append(defects, suite.Defect{Level: "P1", Expect: "响应完整输出=0", Actual: fmt.Sprintf("%d 次", uncontrolled), Attribution: "upstream"})
 	}
-	if metrics["ttft_p50_ms"].(float64) > sc.ttftP50Max || metrics["ttft_p95_ms"].(float64) > sc.ttftP95Max {
-		defects = append(defects, suite.Defect{Level: "P1", Expect: fmt.Sprintf("TTFT P50/P95≤%.0f/%.0fms", sc.ttftP50Max, sc.ttftP95Max), Actual: fmt.Sprintf("%.0f/%.0fms", metrics["ttft_p50_ms"], metrics["ttft_p95_ms"]), Attribution: "upstream"})
+	valid := metrics["ttft_samples"].(int)
+	tpotSamples := metrics["tpot_samples"].(int)
+	if successRate >= 95 && valid > 0 {
+		for _, gate := range benchmarkLatencyGates {
+			value, ok := metrics[gate.Key].(float64)
+			if !ok || (gate.TPOT && tpotSamples != valid) {
+				continue
+			}
+			target := benchmarkNumber(metrics["target_"+gate.Key])
+			if value > target {
+				defects = append(defects, suite.Defect{Level: "P1", Expect: fmt.Sprintf("%s ≤ %.2f ms", gate.Label, target), Actual: fmt.Sprintf("%.2f ms", value), Attribution: "upstream"})
+			}
+		}
 	}
-	if metrics["tpot_p50_ms"].(float64) > 22 || metrics["tpot_p95_ms"].(float64) > 36 {
-		defects = append(defects, suite.Defect{Level: "P1", Expect: "TPOT P50/P95≤22/36ms", Actual: fmt.Sprintf("%.2f/%.2fms", metrics["tpot_p50_ms"], metrics["tpot_p95_ms"]), Attribution: "upstream"})
-	}
-	if metrics["e2e_p90_ms"].(float64) > sc.e2eP90 {
-		defects = append(defects, suite.Defect{Level: "P1", Expect: fmt.Sprintf("E2E P90≤%.0fms", sc.e2eP90), Actual: fmt.Sprintf("%.0fms", metrics["e2e_p90_ms"]), Attribution: "upstream"})
-	}
-	usageMissing := metrics["usage_missing_samples"].(int)
-	summary := fmt.Sprintf("%s：成功率 %.1f%% TTFT P50 %.0fms TPOT P50 %.1fms 缓存命中 %.1f%%",
-		sc.label, successRate, metrics["ttft_p50_ms"], metrics["tpot_p50_ms"], metrics["cache_hit_rate_percent"])
-	if usageMissing > 0 {
-		summary = fmt.Sprintf("%s：success %.1f%% TTFT P50 %.0fms，usage 未采集（%d/%d），TPOT/缓存不可用",
-			sc.label, successRate, metrics["ttft_p50_ms"], usageMissing, metrics["cache_total_requests"])
-	}
+	summary := fmt.Sprintf("%s：成功率 %.1f%%，有效 TTFT/E2E %d/%d，TPOT %d/%d", sc.label, successRate, valid, len(samples), tpotSamples, valid)
 	if len(defects) > 0 {
 		return sFailure(sc.id+" 未达标："+summary, metrics, evidence, defects)
+	}
+	if valid == 0 || tpotSamples < valid {
+		metrics["assessment"] = "inconclusive"
+		return suite.Outcome{Status: suite.StatusSkipped, Summary: "证据不足：" + summary, Metrics: metrics, Defects: formatDefects, Evidence: evidence}
 	}
 	if len(formatDefects) > 0 {
 		return passWithWarnings(sc.id+" 达标（存在格式兼容问题）："+summary, metrics, formatDefects, evidence...)
@@ -184,7 +189,7 @@ func bEnrichMetrics(metrics map[string]any, samples []sSample, minLatency float6
 		} else if r.ConnMs > 0 {
 			conn = append(conn, float64(r.ConnMs))
 		}
-		if r.HTTPStatus != 200 || r.ErrKind != "" {
+		if !validBenchmarkResponse(r) {
 			continue
 		}
 		okCount++
@@ -214,7 +219,7 @@ func bEnrichMetrics(metrics map[string]any, samples []sSample, minLatency float6
 	otps := make([]float64, 0, okCount)
 	for _, sample := range samples {
 		r := sample.result
-		if r.HTTPStatus != 200 || r.ErrKind != "" {
+		if !validBenchmarkResponse(r) {
 			continue
 		}
 		e2e = append(e2e, float64(r.E2EMs))
@@ -232,11 +237,9 @@ func bEnrichMetrics(metrics map[string]any, samples []sSample, minLatency float6
 	bSetPercentiles(metrics, "net_prefill", netPrefill, false)
 	bSetPercentiles(metrics, "max_itl", maxITL, false)
 	bSetPercentiles(metrics, "otps", otps, true)
-	metrics["e2e_p50_ms"] = suite.Percentile(e2e, 50)
-	metrics["e2e_p90_ms"] = suite.Percentile(e2e, 90)
-	metrics["e2e_p95_ms"] = suite.Percentile(e2e, 95)
-	metrics["e2e_p99_ms"] = suite.Percentile(e2e, 99)
-	metrics["e2e_max_ms"] = bMax(e2e)
+	if len(e2e) > 0 {
+		metrics["e2e_max_ms"] = bMax(e2e)
+	}
 	bSetPercentiles(metrics, "conn", conn, true)
 	metrics["conn_reused_samples"] = connReused
 	metrics["conn_new_samples"] = len(conn)
@@ -281,6 +284,9 @@ func bEnrichMetrics(metrics map[string]any, samples []sSample, minLatency float6
 
 // bSetPercentiles 写入 <name>_p50/p95/p99/max；suffix_ms 指定键名单位。
 func bSetPercentiles(metrics map[string]any, name string, values []float64, withMs bool) {
+	if len(values) == 0 {
+		return
+	}
 	suffix := ""
 	if withMs {
 		suffix = "_ms"

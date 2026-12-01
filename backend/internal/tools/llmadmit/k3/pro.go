@@ -93,16 +93,62 @@ func proReplace(c *suite.Case, exec func(*suite.CaseCtx) suite.Outcome, rule str
 
 func proObserve(c *suite.Case) {
 	original := c.Run
+	caseID := c.ID
+	benchmark := c.Group == suite.GroupLatency
 	c.Level = suite.LevelRecord
 	c.Doc.Expect = "保留请求及可观测的协议状态和指标，作为诊断记录。"
 	c.Run = func(ctx *suite.CaseCtx) suite.Outcome {
 		out := original(ctx)
-		out.Status = suite.StatusSkipped
+		if out.Metrics == nil {
+			out.Metrics = map[string]any{}
+		}
+		out.Metrics["admission_observation"] = true
+		switch {
+		case benchmark, provenProObservation(caseID, out):
+			// Keep the executor's measured outcome for scoring. The suite still
+			// treats these cases as observations for the admission verdict.
+		case caseID == "M-24" || caseID == "M-B4":
+			out.Status = suite.StatusSkipped
+			out.Metrics["assessment"] = "inconclusive"
+			out.Summary = "证据不足：" + out.Summary
+		default:
+			out.Status = suite.StatusSkipped
+			if out.Metrics["assessment"] != "inconclusive" {
+				out.Metrics["assessment"] = "observation"
+				out.Summary = "观察：" + out.Summary
+			}
+		}
 		for i := range out.Defects {
 			out.Defects[i].Level = "P2"
 		}
-		out.Summary = "观察：" + out.Summary
 		return out
+	}
+}
+
+func provenProObservation(id string, out suite.Outcome) bool {
+	switch id {
+	case "M-24":
+		if len(out.Evidence) != 1 {
+			return false
+		}
+		r := out.Evidence[0].Result
+		if _, ok := proEnvelope(r); ok {
+			return true
+		}
+		return r.HTTPStatus == 200 && r.ErrKind == "" && len(toolCallNames(r.Raw)) > 0
+	case "M-B4":
+		if len(out.Evidence) != 12 {
+			return false
+		}
+		for _, sample := range out.Evidence {
+			r := sample.Result
+			if r.HTTPStatus != 200 || r.ErrKind != "" || r.Usage == nil || r.Usage.PromptTokens <= 0 {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
 	}
 }
 
