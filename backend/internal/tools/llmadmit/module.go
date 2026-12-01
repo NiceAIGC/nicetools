@@ -84,7 +84,24 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 }
 
 func (m *Module) suites(c *gin.Context) {
-	c.JSON(200, Suites())
+	standards := Suites()
+	var configs []CaseCfg
+	if err := m.db.Where("mode <> ?", "").Find(&configs).Error; err != nil {
+		module.Fail(c, service.DBError(err))
+		return
+	}
+	modes := make(map[[2]string]string, len(configs))
+	for _, cfg := range configs {
+		modes[[2]string{cfg.Suite, cfg.CaseID}] = cfg.Mode
+	}
+	for i := range standards {
+		s := &standards[i]
+		for j := range s.Cases {
+			item := &s.Cases[j]
+			item.DefaultMode = modes[[2]string{caseConfigSuiteID(s.ID), item.ID}]
+		}
+	}
+	c.JSON(200, standards)
 }
 
 // requireAdminUser 要求登录且为管理员（后台配置接口用）。
@@ -398,6 +415,7 @@ func (m *Module) runDetail(c *gin.Context) {
 		module.Fail(c, err)
 		return
 	}
+	rows = reconcileRunRows(run, rows)
 	for i := range rows {
 		rows[i].Evidence = ""
 	}
@@ -427,20 +445,20 @@ func normalizeBaseURL(raw string) string {
 }
 
 type createInput struct {
-	ConfirmModelAlias bool              `json:"confirm_model_alias"`
-	SourceRunID       string            `json:"source_run_id"`
-	BaseURL           string            `json:"base_url"`
-	APIKey            string            `json:"api_key"`
-	Model             string            `json:"model"`
-	Channel           string            `json:"channel"`
-	TaskNote          string            `json:"task_note"`
-	DomainNote        string            `json:"domain_note"`
-	DomainNoteDirty   bool              `json:"domain_note_dirty"`
-	Suite             string            `json:"suite"`
-	Preset            string            `json:"preset"`
-	Declarations      map[string]bool   `json:"declarations"`
-	Overrides         map[string]string `json:"case_overrides"`
-	CaseIDs           []string          `json:"case_ids"`
+	ExplicitCapabilities bool              `json:"explicit_capabilities"`
+	SourceRunID          string            `json:"source_run_id"`
+	BaseURL              string            `json:"base_url"`
+	APIKey               string            `json:"api_key"`
+	Model                string            `json:"model"`
+	Channel              string            `json:"channel"`
+	TaskNote             string            `json:"task_note"`
+	DomainNote           string            `json:"domain_note"`
+	DomainNoteDirty      bool              `json:"domain_note_dirty"`
+	Suite                string            `json:"suite"`
+	Preset               string            `json:"preset"`
+	Declarations         map[string]bool   `json:"declarations"`
+	Overrides            map[string]string `json:"case_overrides"`
+	CaseIDs              []string          `json:"case_ids"`
 }
 
 func (m *Module) create(c *gin.Context) {
@@ -450,7 +468,6 @@ func (m *Module) create(c *gin.Context) {
 		return
 	}
 	input.BaseURL = normalizeBaseURL(input.BaseURL)
-	input.Model = strings.TrimSpace(input.Model)
 	u, err := url.Parse(input.BaseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		module.Fail(c, service.Problem(400, "网关地址须为 http(s) URL"))
@@ -473,15 +490,8 @@ func (m *Module) create(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(input.Model) == "" {
-		input.Model = chosen.DefaultModel
-	}
-	if k3.IsK3Suite(input.Suite) && !strings.EqualFold(input.Model, "kimi-k3") && !input.ConfirmModelAlias {
-		var source Run
-		if input.SourceRunID == "" || m.db.Select("id", "suite", "model").First(&source, "id = ?", input.SourceRunID).Error != nil ||
-			source.Suite != input.Suite || source.Model != input.Model {
-			module.Fail(c, service.Problem(400, "请确认自定义模型名是 K3 路由别名，或选择对应的准入标准"))
-			return
-		}
+		module.Fail(c, service.Problem(400, "请填写模型名称"))
+		return
 	}
 	if !service.Bounded(input.Model, 64) || !service.Bounded(input.Channel, 64) {
 		module.Fail(c, service.Problem(400, "模型或渠道名称过长"))
@@ -515,7 +525,7 @@ func (m *Module) create(c *gin.Context) {
 	if user := module.CurrentUser(c); user != nil {
 		actor = user.Username
 	}
-	run, err := m.runner.StartWithCases(actor, chosen, suite.Target{BaseURL: input.BaseURL, APIKey: input.APIKey, Model: input.Model}, preset, input.Channel, declarations, input.Overrides, input.CaseIDs, input.SourceRunID)
+	run, err := m.runner.startWithCases(actor, chosen, suite.Target{BaseURL: input.BaseURL, APIKey: input.APIKey, Model: input.Model}, preset, input.Channel, declarations, input.Overrides, input.CaseIDs, input.SourceRunID, input.ExplicitCapabilities)
 	if err != nil {
 		module.Fail(c, err)
 		return
@@ -581,13 +591,13 @@ func (m *Module) exportCustom(c *gin.Context) {
 	if raw, ok := c.GetQuery("case_ids"); ok {
 		caseIDs = strings.Split(raw, ",")
 	}
-	rows, err := m.customExportRows(run.ID, sources, caseIDs)
+	rows, err := m.customExportRows(run, sources, caseIDs)
 	if err != nil {
 		module.Fail(c, err)
 		return
 	}
 	rep := m.buildReport(run, rows, c.DefaultQuery("type", "full") == "masked", c.Query("channel"), c.Query("detail") == "brief")
-	rep.Verdict = retestVerdict(run, summaryVerdict(rep.Summary))
+	rep.Verdict = retestVerdict(run, summaryVerdict(admissionSummary(rows)))
 	if caseIDs != nil {
 		rep.Environment.PresetName = "按细则导出（" + strconv.Itoa(rep.Summary.Total) + " 项）"
 	}
@@ -633,7 +643,7 @@ func (m *Module) export(c *gin.Context) {
 		module.Fail(c, err)
 		return
 	}
-	rep := m.buildReport(run, rows, c.DefaultQuery("type", "full") == "masked", c.Query("channel"), c.Query("detail") == "brief")
+	rep := m.buildReport(run, reconcileRunRows(run, rows), c.DefaultQuery("type", "full") == "masked", c.Query("channel"), c.Query("detail") == "brief")
 	m.respondReport(c, rep, reportBase(run, "llmadmit"))
 }
 

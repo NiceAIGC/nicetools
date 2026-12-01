@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
 	"time"
 
 	"github.com/signintech/gopdf"
@@ -120,6 +121,9 @@ func (w *pdfWriter) verdictBadge(rep report, x, y, width, height float64) {
 		fg, bg = rateColors(rate)
 		value = fmt.Sprintf("%.1f%%", rate)
 	}
+	if rep.Quality != nil && rep.Quality.Limitation != "" {
+		fg, bg = verdictColors("未通过")
+	}
 	w.panelRect(x, y, x+width, y+height, bg, fg, 8, 1.1)
 	w.drawText("通过率", x+10, y+7, 6.5, colorMuted)
 	w.drawText(value, x+10, y+18, 20, fg)
@@ -128,10 +132,7 @@ func (w *pdfWriter) verdictBadge(rep report, x, y, width, height float64) {
 	if rate > 0 {
 		w.fillRect(x+10, trackY, x+10+(width-20)*rate/100, trackY+4, fg, 2)
 	}
-	sub := "无可执行用例"
-	if rep.Summary.Inconclusive > 0 {
-		sub = "暂无已判定结果"
-	}
+	sub := "暂无已判定结果"
 	if assessed > 0 {
 		sub = fmt.Sprintf("%s · %d / %d 项通过", rep.Grade, passed, assessed)
 	}
@@ -154,13 +155,15 @@ func (w *pdfWriter) verdictPanel(rep report) {
 	}
 	w.drawText("通过率", leftX, top+8, 8, colorMuted)
 	w.drawText(rateText, leftX, top+19, 12, rateFg)
-	line := fmt.Sprintf("共 %d 项：通过 %d · 失败 %d · 能力跳过 %d · 手动跳过 %d", s.Total, s.Passed, s.Failed, s.Exempt, s.Skipped-s.Observation-s.Inconclusive)
-	w.drawText(w.clipUnits(line, leftW/7.2), leftX, top+38, 7.2, colorBody)
-	diagnostics := s.diagnosticCounts()
-	if diagnostics == "" {
-		diagnostics = "通过率 = 通过 ÷（总数 − 跳过）"
+	if rep.Quality != nil {
+		n, gates := rep.Quality.Selection, rep.Quality.Gates
+		counts := fmt.Sprintf("勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 计分 %d",
+			n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed)
+		w.drawText(w.clipUnits(counts, leftW/6.7), leftX, top+33, 6.7, colorBody)
+		w.drawText(fmt.Sprintf("勾选结果 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d",
+			n.Passed, n.Failed, n.Inconclusive, n.Observation), leftX, top+45, 6.7, colorMuted)
+		w.drawText(fmt.Sprintf("未执行 %d · 豁免 %d", n.Unexecuted, n.Exempt), leftX, top+56, 6.7, colorMuted)
 	}
-	w.drawText(diagnostics, leftX, top+52, 6.5, colorMuted)
 
 	stats := levelStats(rep)
 	cellW, gap := 36.0, 3.0
@@ -180,6 +183,11 @@ func (w *pdfWriter) verdictPanel(rep report) {
 		w.drawText(countText, x+5, top+42, 5.8, colorMuted)
 	}
 	w.y = top + height + 12
+	if rep.Quality != nil {
+		for _, line := range rep.Quality.notes() {
+			w.textColor(line, 8, 12, colorBody)
+		}
+	}
 }
 
 // diagnostics 是「评测诊断」四张数字卡。
@@ -275,7 +283,7 @@ func (w *pdfWriter) diagnostics(rep report) {
 	}
 	w.y = top + 62
 	w.gap(6)
-	w.textColor("口径：通过率 = 通过 ÷（总数 − 跳过）；性能档位以 TTFT P50/P95、TPOT P50、E2E P90 四项门槛同时达标为准。", 7, 10, colorFaint)
+	w.textColor("口径：通过率 = 通过 ÷（通过 + 失败）。性能通过须满足原有 SLA，缺少有效时延样本时显示证据不足。", 7, 10, colorFaint)
 	w.gap(2)
 }
 
@@ -313,10 +321,17 @@ func (w *pdfWriter) videoLimitPanel(v videoLimitInfo) {
 
 // resultsTable 是「测试结果」分组表，结论用彩色药丸。
 func (w *pdfWriter) resultsTable(rep report) {
-	w.sectionHeader("测试结果", "按分组汇总；结论由 P0 否决项与 P1 必过项决定。")
+	w.sectionHeader("测试结果", "按分组汇总，前置闸门单独列出。")
 	rows := make([][]tableCell, 0, len(rep.Summary.Groups))
 	for _, g := range rep.Summary.Groups {
-		assessed := g.Total - g.Exempt - g.Skipped
+		if g.Group == suite.GroupGate && rep.Quality != nil {
+			g.Passed = rep.Quality.Gates.Passed
+			g.Failed = rep.Quality.Gates.Failed
+			g.Inconclusive = rep.Quality.Gates.Inconclusive
+			g.Observation = rep.Quality.Gates.Observation
+			g.Exempt = rep.Quality.Gates.Exempt
+		}
+		assessed := g.Passed + g.Failed
 		rate := 0.0
 		rateText := "—"
 		rateFg := colorMuted
@@ -333,7 +348,10 @@ func (w *pdfWriter) resultsTable(rep report) {
 		if g.Failed > 0 {
 			failFg = colorRed
 		}
-		conclusion := "通过"
+		conclusion := "未执行"
+		if g.Passed > 0 {
+			conclusion = "通过"
+		}
 		if g.Failed > 0 {
 			conclusion = "有失败项"
 		} else if g.Inconclusive > 0 {
@@ -343,7 +361,7 @@ func (w *pdfWriter) resultsTable(rep report) {
 		} else if g.Passed == 0 && g.Exempt > 0 {
 			conclusion = "部分跳过"
 		}
-		misc := g.Exempt + g.Skipped
+		misc := g.Total - g.Passed - g.Failed
 		row := []tableCell{
 			dotCell(g.Label, groupColor(g.Group)),
 			rightCell(fmt.Sprint(g.Total)),
@@ -572,6 +590,7 @@ func (w *pdfWriter) performanceSection(rows []performanceRow) {
 func (w *pdfWriter) perfBanner(rows []performanceRow) {
 	total, allPass, failedByGate := perfVerdict(rows)
 	if total == 0 {
+		w.textColor("性能 SLA：暂无可判定档位", 8, 12, colorMuted)
 		return
 	}
 	fg, bg := colorGreen, colorGreenBg
@@ -580,7 +599,10 @@ func (w *pdfWriter) perfBanner(rows []performanceRow) {
 	} else if allPass < total {
 		fg, bg = colorAmber, colorAmberBg
 	}
-	text := fmt.Sprintf("%d 档中 %d 档四项延迟全部达标", total, allPass)
+	text := fmt.Sprintf("性能 SLA：%d 档可判定 · %d 档达标 · %d 档证据不足", total, allPass, len(rows)-total)
+	if total < len(rows) && allPass == total {
+		fg, bg = colorAmber, colorAmberBg
+	}
 	if allPass < total {
 		details := []string{}
 		for i, gate := range perfLatencyGates {
@@ -641,7 +663,7 @@ func (w *pdfWriter) scenarioCard(row performanceRow) {
 		{"并发 × 样本", numberText(m, "concurrency", 0) + " × " + numberText(m, "samples", 0)},
 		{"输入 tokens", benchmarkInputText(m)},
 		{"成功率", percentMetricText(m, "success_rate_percent")},
-		{"缓存命中", percentMetricText(m, "cache_hit_rate_percent")},
+		{"有效样本", numberText(m, "ttft_samples", 0) + " / " + numberText(m, "tpot_samples", 0) + " / " + numberText(m, "e2e_samples", 0)},
 		{"输出预算", numberText(m, "output_budget_tokens", 0) + " tok"},
 		{"测试耗时", shortDuration(numberMetricValue(m, "duration_ms"))},
 	}
@@ -653,7 +675,7 @@ func (w *pdfWriter) scenarioCard(row performanceRow) {
 
 	tableX := x + 248
 	tableW := width - 260
-	w.drawText("延迟统计（TTFT/E2E 秒，TPOT ms）", tableX, top+30, 7, colorMuted)
+	w.drawText("延迟统计（有效样本依次为 TTFT / TPOT / E2E）", tableX, top+30, 7, colorMuted)
 	percentiles := []struct {
 		label    string
 		p50, p95 float64
@@ -818,7 +840,7 @@ func (w *pdfWriter) capabilitySection(rep report) {
 	cases := make([]caseRow, 0, len(rep.Cases))
 	for _, c := range rep.Cases {
 		var m map[string]any
-		if json.Unmarshal(c.Metrics, &m) == nil && hasPerformanceMetrics(m) {
+		if c.Group == suite.GroupLatency && json.Unmarshal(c.Metrics, &m) == nil && hasPerformanceMetrics(m) {
 			continue
 		}
 		cases = append(cases, c)
@@ -828,42 +850,21 @@ func (w *pdfWriter) capabilitySection(rep report) {
 	}
 	w.ensure(330)
 	w.sectionHeader("能力验证", "逐项核对协议、格式与缓存；每张卡给出为什么测、怎么测、预期与实测。")
-	counts := map[string]int{}
+	counts := map[string]*caseCounts{}
 	for _, c := range cases {
-		counts[c.Status]++
+		if counts[c.Group] == nil {
+			counts[c.Group] = &caseCounts{}
+		}
+		counts[c.Group].add(reportCaseStatus(c))
 	}
-	const gap = 6.0
-	cardW := (pdfWidth - 2*pdfMargin - 3*gap) / 4
-	top := w.y
-	stats := []struct {
-		label, value, sub string
-		fg, bg            [3]uint8
-	}{
-		{"通过", fmt.Sprint(counts["passed"]), "符合预期", colorGreen, colorGreenBg},
-		{"失败", fmt.Sprint(counts["failed"]), "需修复或复核", colorRed, colorRedBg},
-		{"能力跳过", fmt.Sprint(counts["exempt"]), "能力未声明", colorAmber, colorAmberBg},
-		{"跳过", fmt.Sprint(counts["skipped"]), "本次未执行", colorMuted, colorPanel},
-	}
-	for i, st := range stats {
-		w.statCard(pdfMargin+float64(i)*(cardW+gap), top, cardW, 54, st.label, st.value, st.sub, st.fg, st.bg)
-	}
-	w.y = top + 54 + 8
 
 	current := ""
 	for _, c := range cases {
 		if c.Group != current {
 			current = c.Group
-			count := 0
-			failed := 0
-			for _, item := range cases {
-				if item.Group == c.Group {
-					count++
-					if item.Status == "failed" {
-						failed++
-					}
-				}
-			}
-			note := fmt.Sprintf("%d 项 · 通过 %d · 失败 %d", count, count-failed, failed)
+			n := counts[c.Group]
+			note := fmt.Sprintf("%d 项 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d · 未执行 %d · 豁免 %d",
+				n.Total, n.Passed, n.Failed, n.Inconclusive, n.Observation, n.Unexecuted, n.Exempt)
 			w.ensure(140)
 			w.groupHeader(c.GroupLabel, note, groupColor(c.Group))
 		}
@@ -881,12 +882,12 @@ func (w *pdfWriter) capabilityCard(c caseRow, masked bool) {
 	x := pdfMargin
 	width := pdfWidth - 2*pdfMargin
 	top := w.y
-	fg, bg := statusColors(statusLabel(c.Status))
+	fg, bg := statusColors(statusLabel(reportCaseStatus(c)))
 	w.fillRect(x, top, x+width, top+22, bg, 4)
 	w.fillRect(x, top+2, x+3, top+20, fg, 1.5)
 	w.dot(x+11, top+8, 5, fg)
 	title := c.CaseID + " · " + c.Name
-	statusText := statusLabel(c.Status)
+	statusText := statusLabel(reportCaseStatus(c))
 	statusW := w.textWidth(statusText, 7.2) + 10
 	level := levelBadgeText(c.Level)
 	levelFg, levelBg := levelPillStyle(c.Level)

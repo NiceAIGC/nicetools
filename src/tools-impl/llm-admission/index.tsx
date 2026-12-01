@@ -34,6 +34,9 @@ import {
 // 目标信息本地保存（含密钥，仅存本机浏览器），刷新/重开不丢。
 const TARGET_KEY = "llm-admission:target";
 const PRO_SUITE_PREFIX = "k3.1-pro-";
+const ALL_SCOPES = "all";
+const isGate = (cs: SuiteCase) => cs.group === "gate";
+const isWrittenCase = (cs: SuiteCase) => cs.id === "M-51" || cs.id === "M-52";
 
 function currentStandards(suites: SuiteInfo[]) {
   const latest = new Map<string, SuiteInfo>();
@@ -72,10 +75,30 @@ function normalizeGateway(raw: string): string {
   }
 }
 
-function caseInPreset(cs: SuiteCase, preset: string): boolean {
-  if (cs.group === "gate" || !preset) return true;
-  if (preset === "video") return cs.capability === "video";
-  return cs.group === preset;
+function caseInScopes(cs: SuiteCase, scopes: ReadonlySet<string>): boolean {
+  return scopes.size > 0 && (isGate(cs) || scopes.has(ALL_SCOPES) || scopes.has(cs.group) ||
+    (scopes.has("video") && cs.capability === "video"));
+}
+
+function defaultCases(cases: SuiteCase[], scopes: ReadonlySet<string>): Set<string> {
+  return new Set(cases.filter((cs) => !cs.disabled && !cs.default_skip && caseInScopes(cs, scopes)).map((cs) => cs.id));
+}
+
+function estimateMinutes(suite: SuiteInfo, planned: SuiteCase[]): string {
+  let min = 0;
+  let max = 0;
+  for (const preset of suite.presets) {
+    if (!preset.min_minutes || !preset.max_minutes) continue;
+    const count = planned.filter((cs) => cs.group === preset.key).length;
+    const reference = suite.cases.filter((cs) => cs.group === preset.key && !cs.default_skip && !isWrittenCase(cs)).length;
+    if (!count || !reference) continue;
+    min += preset.min_minutes * count / reference;
+    max += preset.max_minutes * count / reference;
+  }
+  if (max === 0) return "—";
+  const lower = Math.max(1, Math.floor(min));
+  const upper = Math.ceil(max);
+  return lower === upper ? `约 ${upper} 分钟` : `约 ${lower}–${upper} 分钟`;
 }
 
 export default function LlmAdmission() {
@@ -93,7 +116,6 @@ export default function LlmAdmission() {
   const [baseURL, setBaseURL] = useState(savedTarget.base_url);
   const [apiKey, setAPIKey] = useState(savedTarget.api_key);
   const [model, setModel] = useState(savedTarget.model);
-  const [confirmedAlias, setConfirmedAlias] = useState("");
   const [domainNote, setDomainNote] = useState("");
   const [taskNote, setTaskNote] = useState("");
   const [detectedDomain, setDetectedDomain] = useState("");
@@ -101,7 +123,7 @@ export default function LlmAdmission() {
   const [profileLoading, setProfileLoading] = useState(false);
   const domainLookupSeq = useRef(0);
   const domainNoteDirtyRef = useRef(false);
-  const [preset, setPreset] = useState("");
+  const [scopes, setScopes] = useState(() => new Set([ALL_SCOPES]));
   const [selectedCases, setSelectedCases] = useState<Set<string>>(new Set());
   const [caseQuery, setCaseQuery] = useState("");
   const [caseCategoryFilter, setCaseCategoryFilter] = useState("all");
@@ -193,50 +215,43 @@ export default function LlmAdmission() {
     : undefined;
   const legacyRetest = !!historicalSuite;
   const standardChoices = historicalSuite ? [historicalSuite] : current;
-  const suite = standardChoices.find((s) => s.id === suiteId)
-    ?? [...standardChoices].reverse().find((s) => s.default_model === model.trim())
-    ?? standardChoices[0];
-  const normalizedModel = model.trim().toLowerCase();
-  const historicMatch = !!batch && batch.run.suite === suite?.id && batch.run.model === model.trim();
-  const requiresAlias = !!suite && isK3Standard(suite.id) && !!normalizedModel && normalizedModel !== "kimi-k3" && !historicMatch;
-  const acceptsModel = historicMatch || (suite?.id.startsWith("k3.1-pro-v")
-    ? normalizedModel === "kimi-k3.1-pro"
-    : !normalizedModel.startsWith("kimi-k3.1-pro") && (!requiresAlias || model.trim() === confirmedAlias));
+  const suite = standardChoices.find((s) => s.id === suiteId) ?? standardChoices[0];
+  const modelTooLong = Array.from(model).length > 64;
+  const validModel = !!model.trim() && !modelTooLong;
   const groupRank = ["gate", "format", "cache", "latency"];
   const allCases = suite?.cases ?? [];
-  const presetCases = allCases.filter((c) => caseInPreset(c, preset));
-  const visibleCases = allCases
+  const scopedCases = allCases.filter((cs) => caseInScopes(cs, scopes));
+  const visibleCases = scopedCases
     .filter((c) => caseCategoryFilter === "all" || caseCategory(c) === caseCategoryFilter)
     .filter((c) => {
       const q = caseQuery.trim().toLowerCase();
       return !q || `${c.id} ${c.name} ${c.doc.purpose}`.toLowerCase().includes(q);
     })
     .sort((a, b) => groupRank.indexOf(a.group) - groupRank.indexOf(b.group));
-  const defaultCaseIDs = new Set(
-    presetCases
-      .filter((c) => c.group === "gate" || !c.default_skip)
-      .map((c) => c.id),
-  );
+  const defaultCaseIDs = defaultCases(allCases, scopes);
   const capabilityLabel = Object.fromEntries((suite?.capabilities ?? []).map((c) => [c.key, c.label]));
 
   useEffect(() => {
     if (!suite || batch) return;
-    setSelectedCases(new Set(
-      suite.cases
-        .filter((c) => caseInPreset(c, preset))
-        .filter((c) => c.group === "gate" || !c.default_skip)
-        .map((c) => c.id),
-    ));
+    setSelectedCases(defaultCases(suite.cases, scopes));
     setLastClicked(null);
-  }, [suite?.id, preset, batch]);
+    // Scope changes reconcile selections in changeScopes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suite?.id, batch]);
 
-  const isGate = (cs: SuiteCase) => cs.group === "gate";
-  const isRunnable = (cs: SuiteCase) => isGate(cs) || (
-    !["M-51", "M-52"].includes(cs.id) && !overrides[cs.id] && (!cs.capability || declarations[cs.capability])
+  const isRunnable = (cs: SuiteCase) => isGate(cs) ? !!batch || !cs.default_mode : (
+    !isWrittenCase(cs) && !cs.disabled && !(batch ? overrides[cs.id] : cs.default_mode) &&
+    (!cs.capability || declarations[cs.capability])
   );
-  const batchScope = batch ? allCases.filter((cs) => isGate(cs) || selectedCases.has(cs.id)) : [];
-  const runnableCount = batchScope.filter(isRunnable).length;
-  const runnableNonGate = batchScope.some((cs) => !isGate(cs) && isRunnable(cs));
+  const hasSelectedCases = scopedCases.some((cs) => !isGate(cs) && selectedCases.has(cs.id));
+  const selectedScope = hasSelectedCases ? scopedCases.filter((cs) => isGate(cs) || selectedCases.has(cs.id)) : [];
+  const runnableNonGate = selectedScope.some((cs) => !isGate(cs) && isRunnable(cs));
+  const plannedCases = runnableNonGate ? selectedScope.filter(isRunnable) : [];
+  const chosenCapabilities = (suite?.capabilities ?? []).filter((cap) => selectedScope.some((cs) =>
+    cs.capability === cap.key && !cs.disabled && !(batch ? overrides[cs.id] : cs.default_mode)));
+  const chosenPresets = (suite?.presets ?? []).filter((item) => scopes.has(item.key || ALL_SCOPES));
+  const scopeLabel = chosenPresets.map((item) => item.label).join("、") || "未选择";
+  const canEditCase = (cs: SuiteCase) => !isGate(cs) && (batch || !cs.disabled);
   const batchLabel = batch?.mode === "failed" ? "复测失败项" : batch?.mode === "selected" ? "复测选中项" : "完整复测";
 
   const beginRetest = (draft: BatchRetest) => {
@@ -248,8 +263,8 @@ export default function LlmAdmission() {
     const ids = new Set(draft.ids);
     setUnavailable(draft.ids.filter((id) => !targetSuite.cases.some((cs) => cs.id === id)));
     setSuiteId(targetSuite.id);
-    const supportedPreset = targetSuite.presets.some((item) => item.key === draft.run.preset);
-    setPreset(supportedPreset && draft.run.preset !== "all" ? draft.run.preset : "");
+    const originalScopes = new Set([draft.run.preset || ALL_SCOPES]);
+    setScopes(targetSuite.cases.some((cs) => ids.has(cs.id) && !caseInScopes(cs, originalScopes)) ? new Set([ALL_SCOPES]) : originalScopes);
     setSelectedCases(new Set(targetSuite.cases.filter((cs) => isGate(cs) || ids.has(cs.id)).map((cs) => cs.id)));
     const parseConfig = (raw: string) => {
       try { return JSON.parse(raw) ?? {}; } catch { return {}; }
@@ -271,22 +286,29 @@ export default function LlmAdmission() {
 
   const changeModel = (value: string) => {
     setModel(value);
-    if (legacyRetest || (batch && batch.run.model === value.trim() && batch.run.suite === suite?.id)) return;
-    const matched = [...standardChoices].reverse().find((candidate) => candidate.default_model === value.trim());
-    if (!matched || matched.id === suite?.id) return;
-    setSuiteId(matched.id);
-    if (batch) {
-      setSelectedCases(new Set(matched.cases.filter((cs) => isGate(cs) || selectedCases.has(cs.id)).map((cs) => cs.id)));
-      setLastClicked(null);
-    }
+    if (!batch && value !== model) setDeclarations({});
   };
 
-  const changePreset = (next: string) => {
-    setPreset(next);
-    if (batch) {
-      setSelectedCases(new Set(allCases.filter((cs) => isGate(cs) || (caseInPreset(cs, next) && !cs.default_skip)).map((cs) => cs.id)));
-      setLastClicked(null);
+  const changeScopes = (keys: Iterable<string | number>) => {
+    const next = new Set(Array.from(keys, String));
+    const shortcut = next.has(ALL_SCOPES) && !scopes.has(ALL_SCOPES);
+    if (shortcut) {
+      next.clear();
+      next.add(ALL_SCOPES);
+    } else if (next.size > 1) {
+      next.delete(ALL_SCOPES);
+    } else if (scopes.has(ALL_SCOPES) && next.size === 0) {
+      return;
     }
+    setScopes(next);
+    if (next.size > 0 && !allCases.some((cs) => caseInScopes(cs, next) &&
+      !isGate(cs) && !cs.disabled && !cs.default_skip)) setCasesOpen(true);
+    setSelectedCases((previous) => shortcut
+      ? defaultCases(allCases, next)
+      : new Set(allCases.filter((cs) => caseInScopes(cs, next) && (
+        caseInScopes(cs, scopes) ? previous.has(cs.id) : !cs.disabled && !cs.default_skip
+      )).map((cs) => cs.id)));
+    setLastClicked(null);
   };
 
   const toggleCase = (cs: SuiteCase, on: boolean) => {
@@ -302,7 +324,7 @@ export default function LlmAdmission() {
   const selectAll = () => {
     setSelectedCases((prev) => {
       const next = new Set(prev);
-      for (const c of visibleCases) next.add(c.id);
+      for (const c of visibleCases) if (canEditCase(c)) next.add(c.id);
       return next;
     });
     setLastClicked(null);
@@ -310,7 +332,7 @@ export default function LlmAdmission() {
   const selectNone = () => {
     setSelectedCases((prev) => {
       const next = new Set(prev);
-      for (const c of visibleCases) next.delete(c.id);
+      for (const c of visibleCases) if (canEditCase(c)) next.delete(c.id);
       return next;
     });
     setLastClicked(null);
@@ -319,6 +341,7 @@ export default function LlmAdmission() {
     setSelectedCases((prev) => {
       const next = new Set(prev);
       for (const c of visibleCases) {
+        if (!canEditCase(c)) continue;
         if (next.has(c.id)) next.delete(c.id);
         else next.add(c.id);
       }
@@ -336,7 +359,7 @@ export default function LlmAdmission() {
       toggleCase(cs, on);
       return;
     }
-    const ids = visibleCases.map((c) => c.id);
+    const ids = visibleCases.filter(canEditCase).map((c) => c.id);
     const from = ids.indexOf(lastClicked);
     const to = ids.indexOf(cs.id);
     if (from < 0 || to < 0) {
@@ -354,7 +377,7 @@ export default function LlmAdmission() {
   };
 
   const handleRowClick = (e: MouseEvent, cs: SuiteCase) => {
-    if (batch && isGate(cs)) return;
+    if (!canEditCase(cs)) return;
     if ((e.target as HTMLElement).closest("[data-case-checkbox]")) return;
     const on = !selectedCases.has(cs.id);
     if (e.shiftKey) applyRange(cs, on);
@@ -362,31 +385,25 @@ export default function LlmAdmission() {
   };
 
   const submit = async () => {
-    if (!suite || submittingRef.current || !acceptsModel) return;
-    if (batch && !runnableNonGate) return;
+    if (!suite || submittingRef.current || !validModel || !runnableNonGate) return;
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const selectedIDs = batch ? batchScope.map((cs) => cs.id) : [...selectedCases].filter((id) => allCases.some((c) => c.id === id));
-      if (selectedIDs.length === 0) {
-        addToast({ title: "至少选择一个用例", color: "warning" });
-        return;
-      }
       await createRun({
         base_url: baseURL,
         api_key: apiKey,
         model,
         suite: suite.id,
-        preset,
-        declarations: batch ? declarations : {},
-        case_overrides: batch ? Object.fromEntries(batchScope.flatMap((cs) => {
+        preset: chosenPresets.length === 1 ? chosenPresets[0].key : "",
+        declarations,
+        explicit_capabilities: !batch,
+        case_overrides: batch ? Object.fromEntries(selectedScope.flatMap((cs) => {
           const mode = overrides[cs.id];
           return !isGate(cs) && mode ? [[cs.id, mode] as const] : [];
         })) : {},
         source_run_id: batch?.run.id,
-        confirm_model_alias: requiresAlias && model.trim() === confirmedAlias,
         channel: batch?.run.channel,
-        case_ids: selectedIDs,
+        case_ids: selectedScope.map((cs) => cs.id),
         task_note: taskNote.trim(),
         domain_note: domainNote.trim(),
         domain_note_dirty: domainNoteDirty,
@@ -433,7 +450,10 @@ export default function LlmAdmission() {
                 <p className="mt-1 text-xs text-default-400">网关地址与模型进入报告；密钥只存本机浏览器。</p>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input label="网关地址" placeholder="https://api.example.com/v1" value={baseURL} onValueChange={setBaseURL} onBlur={() => {
+                <Input label="网关地址" placeholder="https://api.example.com/v1" value={baseURL} onValueChange={(value) => {
+                  setBaseURL(value);
+                  if (!batch && normalizeGateway(value) !== normalizeGateway(baseURL)) setDeclarations({});
+                }} onBlur={() => {
                   const next = normalizeGateway(baseURL);
                   setBaseURL(next);
                   void lookupDomain(next);
@@ -462,35 +482,34 @@ export default function LlmAdmission() {
                     list="known-models"
                     value={model}
                     onValueChange={changeModel}
-                    description={knownModels.length ? "下拉选择历史测试模型，按测试次数降序；也可直接输入" : "可直接输入模型名称"}
+                    description={knownModels.length ? "可直接输入或选择历史模型，名称会原样发送" : "填写供应商提供的模型名称，名称会原样发送"}
+                    isInvalid={modelTooLong}
+                    errorMessage="模型名称不能超过 64 个字符"
                     isRequired
                   />
-                  {requiresAlias && !normalizedModel.startsWith("kimi-k3.1-pro") && <Checkbox size="sm" className="mt-1" isSelected={model.trim() === confirmedAlias}
-                    onValueChange={(checked) => setConfirmedAlias(checked ? model.trim() : "")}>确认此名称是 K3 供应商路由别名</Checkbox>}
-                  {!!model.trim() && !historicMatch && ((suite.id.startsWith("k3.1-pro-v") && !acceptsModel) ||
-                    (isK3Standard(suite.id) && normalizedModel.startsWith("kimi-k3.1-pro"))) &&
-                    <p className="mt-1 text-xs text-warning">模型与标准不匹配，请核对模型名称或更换标准。</p>}
                   <datalist id="known-models">
                     {knownModels.map((item) => <option key={item.name} value={item.name}>{`${item.name}（${item.count} 次）`}</option>)}
                   </datalist>
                 </div>
-                <Select label="测试标准" description={legacyRetest ? "复测沿用原任务标准" : batch && model === batch.run.model && suite.id === batch.run.suite ? "历史复测沿用原任务标准，可手动更换" : undefined} isDisabled={legacyRetest} selectedKeys={[suite.id]} onChange={(e) => {
+                <Select label="测试标准" description={legacyRetest ? "复测沿用原任务标准" : "所选标准决定测试用例与判据"} isDisabled={legacyRetest} selectedKeys={[suite.id]} onChange={(e) => {
                   const next = standardChoices.find((s) => s.id === e.target.value);
                   if (!next) return;
                   setSuiteId(next.id);
-                  setModel(next.default_model);
-                  setPreset("");
+                  setDeclarations({});
                   if (batch) {
-                    setSelectedCases(new Set(next.cases.filter((cs) => isGate(cs) || !cs.default_skip).map((cs) => cs.id)));
+                    setSelectedCases(defaultCases(next.cases, scopes));
                     setOverrides({});
-                    setDeclarations({});
                     setUnavailable([]);
+                    setLastClicked(null);
                   }
                 }}>
                   {standardChoices.map((s) => <SelectItem key={s.id}>{standardDisplayName(s.id, s.name)}</SelectItem>)}
                 </Select>
-                <Select label="测试范围" selectedKeys={[preset || "all"]} onChange={(e) => changePreset(e.target.value === "all" ? "" : e.target.value)}>
-                  {suite.presets.map((p) => <SelectItem key={p.key || "all"} description={p.hint}>{p.label}</SelectItem>)}
+                <Select label="测试范围" placeholder="选择测试范围" selectionMode="multiple" selectedKeys={scopes}
+                  listboxProps={{escapeKeyBehavior: "none"}}
+                  onSelectionChange={(keys) => changeScopes(keys === "all" ? [ALL_SCOPES] : keys)}
+                  renderValue={(items) => <span className="block truncate">{items.map((item) => item.textValue).join("、")}</span>}>
+                  {suite.presets.map((p) => <SelectItem key={p.key || ALL_SCOPES} description={p.hint}>{p.label}</SelectItem>)}
                 </Select>
                 <Input
                   className="sm:col-span-2"
@@ -516,7 +535,7 @@ export default function LlmAdmission() {
                 <button type="button" className="flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => setCasesOpen((v) => !v)} aria-expanded={casesOpen}>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold">用例范围</p>
-                    <p className="text-xs text-default-400">已选 {selectedCases.size} 项；默认跳过可选/长耗时用例</p>
+                    <p className="text-xs text-default-400">已选 {selectedScope.length} 项 · 计划执行 {plannedCases.length} 项</p>
                   </div>
                   <Chip size="sm" variant="flat">{casesOpen ? "收起" : "展开"}</Chip>
                 </button>
@@ -540,15 +559,15 @@ export default function LlmAdmission() {
                         <Button size="sm" variant="light" onPress={resetDefault}>恢复默认</Button>
                       </div>
                     </div>
-                    <p className="px-3 pb-2 text-xs text-default-400">全选/全不选/反选只作用于当前筛选结果；Shift + 点击可范围选择。勾选能力用例会自动声明对应能力。</p>
+                    <p className="px-3 pb-2 text-xs text-default-400">批量操作仅影响当前筛选结果。选中用例时自动包含前置闸门，能力用例需单独确认支持。</p>
                     <div className="max-h-[60vh] overflow-y-auto">
                       {visibleCases.length === 0 && <p className="px-4 py-8 text-center text-sm text-default-400">没有匹配的用例</p>}
                       {visibleCases.map((cs) => {
-                        const checked = (batch && isGate(cs)) || selectedCases.has(cs.id);
+                        const checked = isGate(cs) ? hasSelectedCases : selectedCases.has(cs.id);
                         return (
                           <div key={cs.id} data-case-id={cs.id} className={`flex cursor-pointer items-start gap-3 border-b border-default-100 px-3 py-3 last:border-0 hover:bg-default-50 sm:px-4 ${checked ? "bg-default-50/60" : ""}`} onClick={(e) => handleRowClick(e, cs)}>
                             <span data-case-checkbox className="pt-0.5" onClick={(e) => e.stopPropagation()}>
-                              <Checkbox aria-label={`${cs.name} 测试`} isSelected={checked} isDisabled={!!batch && isGate(cs)} onValueChange={(on) => toggleCase(cs, on)} />
+                              <Checkbox aria-label={`${cs.name} 测试`} isSelected={checked} isDisabled={!canEditCase(cs)} onValueChange={(on) => toggleCase(cs, on)} />
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
@@ -560,6 +579,8 @@ export default function LlmAdmission() {
                                 </Chip>
                                 {cs.default_skip && <Chip size="sm" color="warning" variant="flat">可选/长耗时</Chip>}
                                 {cs.capability && <Chip size="sm" variant="flat">能力：{capabilityLabel[cs.capability] ?? cs.capability}</Chip>}
+                                {!batch && cs.disabled && <Chip size="sm" variant="flat">当前标准已停用</Chip>}
+                                {!batch && cs.default_mode && <Chip size="sm" variant="flat">{cs.default_mode === "skip" ? "管理员设置跳过" : "管理员设置豁免"}</Chip>}
                               </div>
                               <p className="mt-1 line-clamp-2 text-xs text-default-400">{cs.doc.purpose}</p>
                               {batch && checked && !isGate(cs) && !["M-51", "M-52"].includes(cs.id) &&
@@ -595,27 +616,30 @@ export default function LlmAdmission() {
               <p className="break-all text-xs text-default-600">原任务 {batch.run.id}</p>
               {unavailable.length > 0 && <p className="text-xs text-warning">当前标准无此用例：{unavailable.join("、")}</p>}
               <p className="text-xs text-default-600">请重新填写待测网关的 Key。结果仅适用于本次复测范围。</p>
-              <p className="text-xs text-default-600">范围 {batchScope.length} 项，计划执行 {runnableCount} 项，跳过或豁免 {batchScope.length - runnableCount} 项。含前置闸门。</p>
               <Button size="sm" variant="flat" onPress={() => setCasesOpen((open) => !open)}>{casesOpen ? "收起用例" : "检查并调整用例"}</Button>
-              {suite.capabilities.some((cap) => batchScope.some((cs) => cs.capability === cap.key)) &&
-                <details><summary className="cursor-pointer text-xs">调整能力声明</summary>
-                  <div className="mt-2 grid gap-2">
-                    {suite.capabilities.filter((cap) => batchScope.some((cs) => cs.capability === cap.key)).map((cap) =>
-                      <Checkbox key={cap.key} size="sm" isSelected={!!declarations[cap.key]} onValueChange={(on) => setDeclarations((previous) => ({...previous, [cap.key]: on}))}>{cap.label}</Checkbox>
-                    )}
-                  </div>
-                </details>}
             </div>}
             <div className="flex flex-col gap-1 text-sm">
               <div className="flex justify-between gap-3"><span className="text-default-400">域名</span><span className="truncate text-right font-mono">{detectedDomain || (() => { try { return new URL(baseURL).host || "—"; } catch { return "—"; } })()}</span></div>
               <div className="flex justify-between gap-3"><span className="text-default-400">域名备注</span><span className="max-w-[220px] truncate text-right">{domainNote || "—"}</span></div>
               <div className="flex justify-between gap-3"><span className="text-default-400">任务备注</span><span className="max-w-[220px] truncate text-right">{taskNote || "—"}</span></div>
               <div className="flex justify-between gap-3"><span className="text-default-400">模型</span><span className="truncate text-right">{model || "—"}</span></div>
-              <div className="flex justify-between gap-3"><span className="text-default-400">范围</span><span className="text-right">{batch ? "本次复测范围" : preset ? suite.presets.find((p) => p.key === preset)?.label : "全部"}</span></div>
-              <div className="flex justify-between gap-3"><span className="text-default-400">用例</span><span className="tabular-nums">{batch ? batchScope.length : selectedCases.size} 项</span></div>
+              <div className="flex justify-between gap-3"><span className="shrink-0 text-default-400">范围</span><span className="text-right">{scopeLabel}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-default-400">用例</span><span className="tabular-nums">已选 {selectedScope.length} · 计划执行 {plannedCases.length} 项</span></div>
+              <div className="flex justify-between gap-3"><span className="text-default-400">预计耗时</span><span className="tabular-nums">{estimateMinutes(suite, plannedCases)}</span></div>
             </div>
+            {chosenCapabilities.length > 0 &&
+              <details><summary className="cursor-pointer text-xs">确认模型支持的能力</summary>
+                <div className="mt-2 grid gap-2">
+                  {chosenCapabilities.map((cap) =>
+                    <Checkbox key={cap.key} size="sm" isSelected={!!declarations[cap.key]} onValueChange={(on) => setDeclarations((previous) => ({...previous, [cap.key]: on}))}>{cap.label}</Checkbox>
+                  )}
+                </div>
+              </details>}
+            {selectedScope.length > plannedCases.length && <p className="text-xs text-default-500">未计划执行 {selectedScope.length - plannedCases.length} 项。请检查能力声明、停用或豁免设置。</p>}
+            {!runnableNonGate && <p className="text-xs text-default-500">请选择至少一个可执行的非闸门用例。</p>}
+            {runnableNonGate && <p className="text-xs text-default-400">耗时按分组粗估，不含排队。长用例实际耗时可能高于估计。</p>}
             <p className="text-xs text-default-400">提交后自动排队；暂停任务不会阻塞队列。</p>
-            <Button color="primary" isLoading={submitting} isDisabled={!baseURL || !apiKey || !model || !acceptsModel || (batch ? !runnableNonGate : selectedCases.size === 0)} onPress={submit}>{batch ? "提交复测" : "开始测试"}</Button>
+            <Button color="primary" isLoading={submitting} isDisabled={!baseURL || !apiKey || !validModel || !runnableNonGate} onPress={submit}>{batch ? "提交复测" : "开始测试"}</Button>
             {reportStats.active > 0 && <p className="text-xs text-warning">当前有 {reportStats.active} 个活跃任务，新任务会排队。</p>}
           </div>
         </div>

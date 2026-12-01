@@ -141,6 +141,8 @@ type Case struct {
 	// DefaultSkip 是前端任务创建时的默认不勾选标记（可选/昂贵用例），
 	// 不影响直接调用 API 或管理员永久配置。
 	DefaultSkip bool                     `json:"default_skip,omitempty"`
+	Disabled    bool                     `json:"disabled,omitempty"`
+	DefaultMode string                   `json:"default_mode,omitempty"`
 	Doc         CaseDoc                  `json:"doc"`
 	Run         func(c *CaseCtx) Outcome `json:"-"`
 }
@@ -153,9 +155,11 @@ type Capability struct {
 
 // Preset 是前端可选的测试范围快捷开关。
 type Preset struct {
-	Key   Group  `json:"key"`
-	Label string `json:"label"`
-	Hint  string `json:"hint"`
+	Key        Group  `json:"key"`
+	Label      string `json:"label"`
+	Hint       string `json:"hint"`
+	MinMinutes int    `json:"min_minutes,omitempty"`
+	MaxMinutes int    `json:"max_minutes,omitempty"`
 }
 
 // Suite 是一套准入标准：用例平铺，由 Group + Preset 决定本次跑哪一组。

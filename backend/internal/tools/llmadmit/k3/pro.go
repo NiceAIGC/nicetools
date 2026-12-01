@@ -60,6 +60,7 @@ func ProSuite() suite.Suite {
 			proReplace(c, proContext, "校准约 950k 输入，实际 usage ≥900k，头中尾三码全部正确")
 		case "M-07", "M-45", "M-46", "M-B5", "M-B6":
 			c.Level, c.DefaultSkip = suite.LevelRecord, true
+			c.Disabled = true
 			proReplace(c, proInactive, "保留用例 ID。现有短预算验证已覆盖核心契约，或旧探针存在高额生成风险")
 		case "F-01", "F-02", "M-30", "M-30B", "M-47":
 			switch c.ID {
@@ -92,16 +93,62 @@ func proReplace(c *suite.Case, exec func(*suite.CaseCtx) suite.Outcome, rule str
 
 func proObserve(c *suite.Case) {
 	original := c.Run
+	caseID := c.ID
+	benchmark := c.Group == suite.GroupLatency
 	c.Level = suite.LevelRecord
 	c.Doc.Expect = "保留请求及可观测的协议状态和指标，作为诊断记录。"
 	c.Run = func(ctx *suite.CaseCtx) suite.Outcome {
 		out := original(ctx)
-		out.Status = suite.StatusSkipped
+		if out.Metrics == nil {
+			out.Metrics = map[string]any{}
+		}
+		out.Metrics["admission_observation"] = true
+		switch {
+		case benchmark, provenProObservation(caseID, out):
+			// Keep the executor's measured outcome for scoring. The suite still
+			// treats these cases as observations for the admission verdict.
+		case caseID == "M-24" || caseID == "M-B4":
+			out.Status = suite.StatusSkipped
+			out.Metrics["assessment"] = "inconclusive"
+			out.Summary = "证据不足：" + out.Summary
+		default:
+			out.Status = suite.StatusSkipped
+			if out.Metrics["assessment"] != "inconclusive" {
+				out.Metrics["assessment"] = "observation"
+				out.Summary = "观察：" + out.Summary
+			}
+		}
 		for i := range out.Defects {
 			out.Defects[i].Level = "P2"
 		}
-		out.Summary = "观察：" + out.Summary
 		return out
+	}
+}
+
+func provenProObservation(id string, out suite.Outcome) bool {
+	switch id {
+	case "M-24":
+		if len(out.Evidence) != 1 {
+			return false
+		}
+		r := out.Evidence[0].Result
+		if _, ok := proEnvelope(r); ok {
+			return true
+		}
+		return r.HTTPStatus == 200 && r.ErrKind == "" && len(toolCallNames(r.Raw)) > 0
+	case "M-B4":
+		if len(out.Evidence) != 12 {
+			return false
+		}
+		for _, sample := range out.Evidence {
+			r := sample.Result
+			if r.HTTPStatus != 200 || r.ErrKind != "" || r.Usage == nil || r.Usage.PromptTokens <= 0 {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
 	}
 }
 

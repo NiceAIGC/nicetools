@@ -71,7 +71,10 @@ function regroupByHost(groups: DomainGroup[]): DomainGroup[] {
 }
 
 function groupMatches(group: DomainGroup, query: string, status: string, model: string): boolean {
-  if (model && !group.models.includes(model)) return false;
+  const models = group.models ?? [];
+  const hosts = group.hosts ?? [];
+  const channels = group.channels ?? [];
+  if (model && !models.includes(model)) return false;
   const gs = groupStatus(group);
   if (status === "active" && !group.active_count) return false;
   if (status === "failed" && !(gs === "failed" || group.last_completed?.status === "failed")) return false;
@@ -79,7 +82,7 @@ function groupMatches(group: DomainGroup, query: string, status: string, model: 
   if (status === "paused" && gs !== "paused") return false;
   if (!query) return true;
   const q = query.toLowerCase();
-  return [group.domain, group.note, ...group.hosts, ...group.models, ...group.channels, ...group.runs.map((r) => `${r.id} ${r.task_note || ""}`)].join(" ").toLowerCase().includes(q);
+  return [group.domain, group.note, ...hosts, ...models, ...channels, ...group.runs.map((r) => `${r.id} ${r.task_note || ""}`)].join(" ").toLowerCase().includes(q);
 }
 
 export default function ReportPage({ suites, onStats, onRetest }: { suites: SuiteInfo[]; onRetest: (draft: import("../api").BatchRetest) => void; onStats?: (stats: { runs: number; active: number }) => void }) {
@@ -282,7 +285,7 @@ export default function ReportPage({ suites, onStats, onRetest }: { suites: Suit
                 >
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold" title={title}>{title}</span>
-                    {latest?.grade && <Chip size="sm" variant="flat" color={gradeColor(latest.grade)} className="h-5 text-[10px]">{latest.grade}</Chip>}
+                    {latest?.assessed ? <Chip size="sm" variant="flat" color={latest.quality?.limitation ? "warning" : gradeColor(latest.grade)} className="h-5 text-[10px]">{latest.grade} · {latest.quality?.scope || "本次测试"}</Chip> : null}
                   </div>
                   <p className="mt-1 truncate text-xs text-default-500">{group.models.join(" / ") || "—"}</p>
                   <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-default-400">
@@ -308,9 +311,9 @@ export default function ReportPage({ suites, onStats, onRetest }: { suites: Suit
                   <div className="flex flex-wrap items-baseline gap-2">
                     <h2 className="break-all font-mono text-xl font-semibold sm:text-2xl">{selectedGroup.note ? `${selectedGroup.note}-${selectedGroup.domain}` : selectedGroup.domain}</h2>
                     <Chip size="sm" variant="flat" color={statusColor[groupStatus(selectedGroup)]} className="h-5 text-[10px]">{statusLabel[groupStatus(selectedGroup)]}</Chip>
-                    {selectedGroup.last_completed?.grade && (
-                      <Chip size="sm" variant="flat" color={gradeColor(selectedGroup.last_completed.grade)} className="h-5 text-[10px]">
-                        评级 {selectedGroup.last_completed.grade}
+                    {!!selectedGroup.last_completed?.assessed && (
+                      <Chip size="sm" variant="flat" color={selectedGroup.last_completed.quality?.limitation ? "warning" : gradeColor(selectedGroup.last_completed.grade)} className="h-5 text-[10px]">
+                        评级 {selectedGroup.last_completed.grade} · {selectedGroup.last_completed.quality?.scope || "本次测试"}
                       </Chip>
                     )}
                   </div>
@@ -358,7 +361,7 @@ export default function ReportPage({ suites, onStats, onRetest }: { suites: Suit
                     <Chip size="sm" variant="flat" color={statusColor[run.status]} className="h-5 w-fit text-[10px]">{statusLabel[run.status]}</Chip>
                     <span className="select-all whitespace-nowrap font-mono text-xs text-default-500">{run.id}</span>
                     <div className="min-w-0">
-                      {run.grade ? <Chip size="sm" variant="flat" color={gradeColor(run.grade)} className="h-5 text-[10px]">{run.grade}</Chip> : <span className="text-xs text-default-400">—</span>}
+                      {run.assessed ? <Chip size="sm" variant="flat" color={run.quality?.limitation ? "warning" : gradeColor(run.grade)} className="h-5 text-[10px]">{run.grade} · {run.quality?.scope || "本次测试"}</Chip> : <span className="text-xs text-default-400">—</span>}
                       {run.task_note && <p className="mt-0.5 truncate text-[11px] text-default-500">{run.task_note}</p>}
                     </div>
                     <span className="truncate text-sm">{run.model}</span>

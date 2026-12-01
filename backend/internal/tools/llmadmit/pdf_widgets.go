@@ -259,9 +259,13 @@ func statusLabel(status string) string {
 	case "failed":
 		return "失败"
 	case "exempt":
-		return "能力跳过"
-	case "skipped":
-		return "跳过"
+		return "豁免"
+	case "skipped", "unexecuted":
+		return "未执行"
+	case "observation":
+		return "仅诊断"
+	case "inconclusive":
+		return "证据不足"
 	case "running":
 		return "运行中"
 	default:

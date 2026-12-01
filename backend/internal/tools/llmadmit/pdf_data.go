@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"nicetools/backend/internal/tools/llmadmit/k3"
+	"nicetools/backend/internal/tools/llmadmit/suite"
 )
 
 // 报告的数据派生：性能场景、门槛判定、通过率与时间格式。PDF 与 Markdown 共用同一口径。
@@ -26,6 +29,13 @@ type cachePerformanceRow struct {
 	hasSeconds   bool
 }
 
+func reportCaseStatus(c caseRow) string {
+	if c.ResultStatus != "" {
+		return c.ResultStatus
+	}
+	return c.Status
+}
+
 func collectPerformance(cases []caseRow) ([]performanceRow, []cachePerformanceRow) {
 	rows := make([]performanceRow, 0, len(cases))
 	cacheRows := []cachePerformanceRow{}
@@ -36,9 +46,11 @@ func collectPerformance(cases []caseRow) ([]performanceRow, []cachePerformanceRo
 			continue
 		}
 		label := c.CaseID
-		benchmark := hasPerformanceMetrics(metrics)
+		benchmark := c.Group == suite.GroupLatency && hasPerformanceMetrics(metrics)
 		if benchmark {
-			rows = append(rows, performanceRow{label: label, name: c.Name, level: c.Level, status: c.Status, metrics: metrics})
+			applyPerformanceReview(metrics, c.ScoreStatus)
+			status := reportCaseStatus(c)
+			rows = append(rows, performanceRow{label: label, name: c.Name, level: c.Level, status: status, metrics: metrics})
 		}
 		for _, key := range sortedKeys(metrics) {
 			if strings.HasPrefix(key, "target_") || (key != "cache_hit_rate_percent" && key != "hit_rate_percent" && !strings.HasSuffix(key, "_hit_rate_percent")) {
@@ -103,6 +115,27 @@ func hasPerformanceMetrics(metrics map[string]any) bool {
 }
 
 func numberMetric(metrics map[string]any, key string) (float64, bool) {
+	if sampleCount, benchmark := metrics["minimum_samples"]; benchmark && sampleCount != nil && strings.HasSuffix(key, "_ms") {
+		for _, family := range []string{"ttft", "tpot", "e2e"} {
+			if !strings.HasPrefix(key, family+"_p") {
+				continue
+			}
+			if count, present := numberMetric(metrics, family+"_samples"); present && count <= 0 {
+				return 0, false
+			}
+			if success, present := numberMetric(metrics, "success_rate_percent"); present && success <= 0 {
+				return 0, false
+			}
+			if family == "tpot" {
+				count, hasCount := numberMetric(metrics, "tpot_samples")
+				valid, hasValid := numberMetric(metrics, "ttft_samples")
+				missing, _ := numberMetric(metrics, "usage_missing_samples")
+				if missing > 0 || (hasCount && hasValid && count < valid) {
+					return 0, false
+				}
+			}
+		}
+	}
 	value, ok := metrics[key]
 	if !ok {
 		return 0, false
@@ -183,29 +216,65 @@ func gatePass(value, target float64, higher bool) bool {
 	return value <= target
 }
 
-// perfVerdict 统计所有档位中四项延迟全部达标的数量，以及各门槛未达标档位数。
+// perfVerdict counts only conclusive SLA outcomes.
+func applyPerformanceReview(metrics map[string]any, scoreStatus string) {
+	if scoreStatus == "" || scoreStatus == "observation" {
+		return
+	}
+	metrics["review_status"] = scoreStatus
+	if p95, ok := k3.ArchivedTTFTP95(metrics); ok {
+		metrics["ttft_p95_ms"] = p95
+	}
+}
+
+func benchmarkReportAssessment(metrics map[string]any) string {
+	if status, ok := metrics["review_status"].(string); ok {
+		return status
+	}
+	failed, missing := false, false
+	if count, hasCount := numberMetric(metrics, "samples"); hasCount {
+		if minimum, ok := numberMetric(metrics, "minimum_samples"); ok && count < minimum {
+			return "inconclusive"
+		}
+	}
+	for _, gate := range perfCardGates {
+		value, hasValue := numberMetric(metrics, gate.key)
+		target, hasTarget := numberMetric(metrics, gate.target)
+		if !hasValue || !hasTarget {
+			missing = true
+		} else if !gatePass(value, target, gate.higher) {
+			failed = true
+		}
+	}
+	errorRate, hasErrors := numberMetric(metrics, "error_rate_percent")
+	errorThreshold, hasErrorThreshold := numberMetric(metrics, "target_error_rate_percent")
+	uncontrolled, _ := numberMetric(metrics, "uncontrolled_requests")
+	switch {
+	case failed || uncontrolled > 0 || (hasErrors && hasErrorThreshold && errorRate > errorThreshold):
+		return "failed"
+	case missing || !hasErrors || !hasErrorThreshold:
+		return "inconclusive"
+	default:
+		return "passed"
+	}
+}
+
 func perfVerdict(rows []performanceRow) (total, allPass int, failedByGate []int) {
 	failedByGate = make([]int, len(perfLatencyGates))
 	for _, row := range rows {
-		checked, failed := false, false
+		switch benchmarkReportAssessment(row.metrics) {
+		case "inconclusive":
+			continue
+		case "passed":
+			allPass++
+		}
+		total++
 		for i, gate := range perfLatencyGates {
 			value, hasValue := numberMetric(row.metrics, gate.key)
 			target, hasTarget := numberMetric(row.metrics, gate.target)
-			if !hasValue || !hasTarget {
-				continue
-			}
-			checked = true
-			if !gatePass(value, target, gate.higher) {
-				failed = true
+			if hasValue && hasTarget && !gatePass(value, target, gate.higher) {
 				failedByGate[i]++
 			}
-		}
-		if !checked {
-			continue
-		}
-		total++
-		if !failed {
-			allPass++
 		}
 	}
 	return total, allPass, failedByGate
@@ -213,7 +282,7 @@ func perfVerdict(rows []performanceRow) (total, allPass int, failedByGate []int)
 
 // compliance 返回通过率（豁免与跳过不计入分母）。
 func compliance(s summary) (passed, assessed int, rate float64) {
-	assessed = s.Total - s.Exempt - s.Skipped
+	assessed = s.Passed + s.Failed
 	if assessed < 0 {
 		assessed = 0
 	}
@@ -236,7 +305,15 @@ func levelStats(rep report) map[string]levelStat {
 		}
 		st := stats[level]
 		st.total++
-		switch c.Status {
+		status := c.Status
+		if c.ScoreStatus != "" {
+			status = c.ScoreStatus
+		}
+		switch status {
+		case "inconclusive":
+			st.inconclusive++
+		case "observation":
+			st.observation++
 		case "passed":
 			st.passed++
 		case "failed":

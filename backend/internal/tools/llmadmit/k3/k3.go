@@ -75,10 +75,10 @@ func Suite() suite.Suite {
 		Cases: cases,
 		Presets: []suite.Preset{
 			{Key: suite.PresetAll, Label: "全部测试", Hint: "闸门 → 格式 → 缓存 → 性能基准，约 30–70 分钟"},
-			{Key: suite.PresetFormat, Label: "只测格式与协议", Hint: "功能、协议矩阵、边界与鉴权，约 15–30 分钟"},
-			{Key: suite.PresetCache, Label: "只测缓存", Hint: "缓存写入、多轮/后缀覆盖、5m TTL 曲线、1h 三协议格式，约 10–15 分钟"},
-			{Key: suite.PresetLatency, Label: "只测延迟与吞吐", Hint: "8 档语料基准：TTFT/TPOT/Tokens/s/缓存，约 15–25 分钟"},
-			{Key: suite.PresetVideo, Label: "只测视频相关", Hint: "闸门 + 视频红蓝对照、base64/URL 通道与可选体积上限"},
+			{Key: suite.PresetFormat, Label: "格式与协议", Hint: "功能、协议矩阵、边界与鉴权", MinMinutes: 15, MaxMinutes: 30},
+			{Key: suite.PresetCache, Label: "缓存", Hint: "缓存读写、TTL 与多轮场景", MinMinutes: 10, MaxMinutes: 15},
+			{Key: suite.PresetLatency, Label: "延迟与吞吐", Hint: "8 档语料基准：TTFT、TPOT 与吞吐", MinMinutes: 15, MaxMinutes: 25},
+			{Key: suite.PresetVideo, Label: "视频相关", Hint: "视频内容、传输与可选体积上限"},
 		},
 	}
 }

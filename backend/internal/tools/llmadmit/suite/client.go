@@ -479,6 +479,7 @@ func (c *Client) readSSE(ctx context.Context, body io.Reader, r *CallResult, sta
 	toolCalls := map[int]*ToolCall{}
 	var lastChunk time.Time
 	firstContent := false
+	r.StreamAudit = &StreamAudit{}
 	for {
 		line, err := reader.ReadString('\n')
 		if line != "" {
@@ -486,6 +487,7 @@ func (c *Client) readSSE(ctx context.Context, body io.Reader, r *CallResult, sta
 			if strings.HasPrefix(trimmed, "data:") {
 				data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
 				if data == "[DONE]" {
+					r.StreamAudit.Done = true
 					break
 				}
 				now := time.Now()
@@ -512,11 +514,18 @@ func (c *Client) readSSE(ctx context.Context, body io.Reader, r *CallResult, sta
 						} `json:"delta"`
 						FinishReason *string `json:"finish_reason"`
 					} `json:"choices"`
-					Usage *Usage `json:"usage"`
+					Usage *Usage          `json:"usage"`
+					Error json.RawMessage `json:"error"`
 				}
 				if json.Unmarshal([]byte(data), &chunk) == nil {
+					if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
+						r.StreamAudit.Issues = append(r.StreamAudit.Issues, "流内错误")
+					}
 					if len(chunk.Choices) > 0 {
 						text := contentText(chunk.Choices[0].Delta.Content)
+						if r.StreamAudit.Finished && (text != "" || chunk.Choices[0].Delta.Reasoning != "" || len(chunk.Choices[0].Delta.ToolCalls) > 0) {
+							r.StreamAudit.Issues = append(r.StreamAudit.Issues, "结束帧后出现额外输出")
+						}
 						if text != "" {
 							if !firstContent {
 								r.TTFTContentMs = now.Sub(start).Milliseconds()
@@ -539,11 +548,14 @@ func (c *Client) readSSE(ctx context.Context, body io.Reader, r *CallResult, sta
 						}
 						if chunk.Choices[0].FinishReason != nil {
 							r.FinishReason = *chunk.Choices[0].FinishReason
+							r.StreamAudit.Finished = r.FinishReason != ""
 						}
 					}
 					if chunk.Usage != nil {
 						usage = chunk.Usage
 					}
+				} else {
+					r.StreamAudit.Issues = append(r.StreamAudit.Issues, "无效 SSE JSON 帧")
 				}
 			}
 		}

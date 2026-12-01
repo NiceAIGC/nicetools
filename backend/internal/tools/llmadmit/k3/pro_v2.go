@@ -110,34 +110,40 @@ func proPlainText(c *suite.CaseCtx) suite.Outcome {
 func proInlineVideoV2(c *suite.CaseCtx) suite.Outcome {
 	var evidence []suite.Evidence
 	var defects []suite.Defect
-	unavailable := 0
+	var warnings []suite.Defect
+	var uncertain []string
 	for _, probe := range []struct{ color, url string }{{"红", videoDataURI(redMP4)}, {"蓝", videoDataURI(blueMP4)}} {
 		body := proText("", 4096)
 		body["messages"] = videoMsg("这段视频主体是红色还是蓝色？只回答一种颜色。", probe.url)
 		r, retries := chat(c, body)
 		evidence = append(evidence, ev(probe.color+"色视频", body, r, retries))
-		if r.HTTPStatus == 429 || r.HTTPStatus >= 500 || r.ErrKind == "transport" || r.FinishReason == "length" {
-			unavailable++
+		if unavailableResponse(r) || r.FinishReason == "length" {
+			uncertain = append(uncertain, probe.color+"色视频未取得完整响应")
 			continue
 		}
-		if !proVideoColorMatches(r, probe.color) {
+		if _, ok := proEnvelope(r); !ok || r.FinishReason != "stop" {
+			defects = append(defects, suite.Defect{Level: "P1", Expect: "内联 MP4 返回有效 Chat 正文并正常结束", Actual: videoResultText(r, probe.color), Attribution: "待核对"})
+			continue
+		}
+		switch assessVideoColor(r.Content, probe.color) {
+		case videoColorWrong:
 			defects = append(defects, suite.Defect{Level: "P1", Expect: "内联 MP4 识别为" + probe.color + "色", Actual: videoResultText(r, probe.color), Attribution: "待核对"})
+		case videoColorUnclear:
+			uncertain = append(uncertain, probe.color+"色视频缺少一致、明确的颜色结论")
+		case videoColorVerbose:
+			warnings = append(warnings, suite.Defect{Level: "P2", Expect: "只回答一种颜色", Actual: probe.color + "色视频颜色识别正确，正文包含额外说明", Attribution: "格式"})
 		}
 	}
 	if len(defects) > 0 {
-		return fail("视频双对照未满足", defects, evidence...)
+		return fail("视频双对照存在颜色识别或响应协议失败", defects, evidence...)
 	}
-	if unavailable > 0 {
-		return suite.Outcome{Status: suite.StatusSkipped, Summary: "视频双对照未取得两条有效样本，需另行复核", Evidence: evidence}
+	if len(uncertain) > 0 {
+		return pendingAudit("视频双对照："+strings.Join(uncertain, "；"), evidence...)
+	}
+	if len(warnings) > 0 {
+		return passWithWarnings("红蓝两个内联 MP4 均识别正确，部分回答未遵循单色格式", nil, warnings, evidence...)
 	}
 	return pass("红蓝两个内联 MP4 均答对", nil, evidence...)
-}
-
-func proVideoColorMatches(r suite.CallResult, want string) bool {
-	_, ok := proEnvelope(r)
-	answer := strings.Trim(strings.ToLower(r.Content), " \t\r\n。.!！")
-	return ok && r.FinishReason == "stop" && (answer == want || answer == want+"色" ||
-		(want == "红" && answer == "red") || (want == "蓝" && answer == "blue"))
 }
 
 func proEOSV2(c *suite.CaseCtx) suite.Outcome {

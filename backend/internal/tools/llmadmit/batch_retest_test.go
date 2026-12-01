@@ -1,12 +1,65 @@
 package llmadmit
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
+
+func TestExplicitScopeDoesNotRunUndeclaredOrDisabledCases(t *testing.T) {
+	r, st := setupRunner(t)
+	std := fixtureSuite()
+	calls := make(chan string, 8)
+	probe := func(id, group, capability string, disabled bool) suite.Case {
+		return suite.Case{ID: id, Name: id, Group: group, Capability: capability, Disabled: disabled, Level: suite.LevelRecord,
+			Run: func(*suite.CaseCtx) suite.Outcome {
+				calls <- id
+				return suite.Outcome{Status: suite.StatusPassed}
+			}}
+	}
+	std.Cases = append(std.Cases, probe("CACHE", suite.GroupCache, "", false),
+		probe("VIDEO", suite.GroupFormat, "video", false), probe("DISABLED", suite.GroupFormat, "", true))
+	r.suites[std.ID] = std
+	server := fakeGateway(0)
+	defer server.Close()
+	target := suite.Target{BaseURL: server.URL, APIKey: "sk-test", Model: "kimi-k3"}
+	for _, ids := range [][]string{nil, {}, {"G1"}, {"VIDEO", "DISABLED"}} {
+		if _, err := r.startWithCases("tester", std, target, suite.PresetAll, "", nil, nil, ids, "", true); err == nil {
+			t.Fatalf("accepted scope without a runnable case: %v", ids)
+		}
+	}
+	run, err := r.startWithCases("tester", std, target, suite.PresetAll, "", nil, nil,
+		[]string{"CACHE", "T-02", "VIDEO", "DISABLED", "CACHE"}, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, r, run.ID, 5*time.Second, runSucceeded)
+	close(calls)
+	var invoked []string
+	for id := range calls {
+		invoked = append(invoked, id)
+	}
+	if !reflect.DeepEqual(invoked, []string{"CACHE"}) {
+		t.Fatalf("unexpected calls: %v", invoked)
+	}
+	var rows []CaseResult
+	if err := st.DB.Where("run_id = ?", run.ID).Order("seq").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, row := range rows {
+		ids = append(ids, row.CaseID)
+		if row.CaseID == "VIDEO" && row.Status != suite.StatusExempt || row.CaseID == "DISABLED" && row.Status != suite.StatusSkipped {
+			t.Fatalf("unexpected non-execution result: %s %s", row.CaseID, row.Status)
+		}
+	}
+	if !reflect.DeepEqual(ids, []string{"G1", "T-02", "CACHE", "VIDEO", "DISABLED"}) {
+		t.Fatalf("unexpected execution scope: %v", ids)
+	}
+}
 
 func TestBatchRetestUsesNewRunAndPreservesSource(t *testing.T) {
 	server := fakeGateway(0)
@@ -48,7 +101,7 @@ func TestBatchRetestUsesNewRunAndPreservesSource(t *testing.T) {
 	}
 	m := &Module{runner: r}
 	report := m.buildReport(final, actual, true, "", true)
-	if report.Grade != "—" || report.SourceRunID != source.ID || !strings.Contains(renderMarkdown(report), "不代表整套准入通过") {
+	if report.Grade != "A+" || report.Summary.Passed != 1 || report.Quality.Scope != "单项复测" || report.SourceRunID != source.ID || !strings.Contains(renderMarkdown(report), "不代表整套准入通过") {
 		t.Fatalf("unexpected report %+v", report)
 	}
 }

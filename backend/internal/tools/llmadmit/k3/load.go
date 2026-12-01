@@ -2,6 +2,7 @@ package k3
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -72,7 +73,7 @@ func sLoadMetrics(samples []sSample) (map[string]any, []suite.Evidence, float64,
 	for _, sample := range samples {
 		r := sample.result
 		evidence = append(evidence, ev(sample.label, sample.body, r, sample.retries))
-		if r.HTTPStatus == 200 && r.ErrKind == "" {
+		if validBenchmarkResponse(r) {
 			successes++
 			ttft = append(ttft, float64(r.TTFTMs))
 			e2e = append(e2e, float64(r.E2EMs))
@@ -90,8 +91,7 @@ func sLoadMetrics(samples []sSample) (map[string]any, []suite.Evidence, float64,
 					tpot = append(tpot, float64(r.E2EMs-r.TTFTMs)/float64(r.Usage.CompletionTokens-1))
 				}
 			}
-		}
-		if r.HTTPStatus != 200 || r.ErrKind != "" {
+		} else {
 			errors++
 		}
 		if r.FinishReason == "length" && r.Usage != nil && r.Usage.CompletionTokens > 0 && r.Usage.ReasoningTokens*100 >= r.Usage.CompletionTokens*95 {
@@ -99,15 +99,27 @@ func sLoadMetrics(samples []sSample) (map[string]any, []suite.Evidence, float64,
 		}
 	}
 	metrics := sPercentileMetrics(ttft, tpot, e2e)
-	metrics["itl_p95_ms"] = suite.Percentile(itl, 95)
-	metrics["otps_p50"] = suite.Percentile(otps, 50)
-	metrics["otps_p90"] = suite.Percentile(otps, 90)
+	if len(itl) > 0 {
+		metrics["itl_p95_ms"] = suite.Percentile(itl, 95)
+	}
+	if len(otps) > 0 {
+		metrics["otps_p50"] = suite.Percentile(otps, 50)
+		metrics["otps_p90"] = suite.Percentile(otps, 90)
+	}
 	metrics["samples"] = len(samples)
 	metrics["success_rate_percent"] = sRate(successes, len(samples))
 	metrics["error_rate_percent"] = sRate(errors, len(samples))
 	metrics["uncontrolled_requests"] = uncontrolled
 	metrics["tpot_samples"] = len(tpot)
+	metrics["ttft_samples"] = len(ttft)
+	metrics["e2e_samples"] = len(e2e)
 	return metrics, evidence, sRate(successes, len(samples)), sRate(errors, len(samples)), uncontrolled
+}
+
+func validBenchmarkResponse(r suite.CallResult) bool {
+	audit := r.StreamAudit
+	return r.HTTPStatus == 200 && r.ErrKind == "" && r.Chunks > 0 &&
+		audit != nil && audit.Done && audit.Finished && len(audit.Issues) == 0 && strings.TrimSpace(r.Content) != ""
 }
 
 // sPercentileMetrics 输出 TTFT/TPOT/E2E 的 P50/P90/P95/P99。
@@ -115,6 +127,9 @@ func sLoadMetrics(samples []sSample) (map[string]any, []suite.Evidence, float64,
 func sPercentileMetrics(ttft, tpot, e2e []float64) map[string]any {
 	metrics := map[string]any{}
 	for name, values := range map[string][]float64{"ttft": ttft, "tpot": tpot, "e2e": e2e} {
+		if len(values) == 0 {
+			continue
+		}
 		for _, p := range []float64{50, 90, 95, 99} {
 			metrics[fmt.Sprintf("%s_p%.0f_ms", name, p)] = suite.Percentile(values, p)
 		}

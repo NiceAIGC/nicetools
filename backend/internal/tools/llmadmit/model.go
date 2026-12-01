@@ -52,12 +52,13 @@ type Run struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	// 以下字段只用于 API 展示，不落库；由用例结果即时计算。
-	Passed   int          `gorm:"-" json:"passed"`
-	Failed   int          `gorm:"-" json:"failed"`
-	Assessed int          `gorm:"-" json:"assessed"`
-	PassRate float64      `gorm:"-" json:"pass_rate"`
-	Grade    string       `gorm:"-" json:"grade"`
-	Progress *RunProgress `gorm:"-" json:"progress,omitempty"`
+	Passed   int            `gorm:"-" json:"passed"`
+	Failed   int            `gorm:"-" json:"failed"`
+	Assessed int            `gorm:"-" json:"assessed"`
+	PassRate float64        `gorm:"-" json:"pass_rate"`
+	Grade    string         `gorm:"-" json:"grade"`
+	Quality  *qualityRating `gorm:"-" json:"quality,omitempty"`
+	Progress *RunProgress   `gorm:"-" json:"progress,omitempty"`
 }
 
 func (Run) TableName() string { return "tool_llmadmit_runs" }
@@ -78,22 +79,25 @@ type CaseResult struct {
 	Seq    int    `gorm:"index:idx_llmadmit_case,priority:2" json:"seq"`
 	CaseID string `json:"case_id"`
 	// LegacyTier 保留旧数据的档位列，仅用于历史报告回显。
-	LegacyTier  string     `gorm:"column:tier" json:"-"`
-	Group       string     `json:"group"` // gate / format / cache / latency
-	Name        string     `json:"name"`
-	Level       string     `json:"level"`
-	Status      string     `gorm:"index" json:"status"`
-	HTTPStatus  int        `json:"http_status"`
-	DurationMs  int64      `json:"duration_ms"`
-	Retries     int        `json:"retries"`
-	RequestID   string     `json:"request_id,omitempty"`
-	Summary     string     `json:"summary"`
-	Metrics     string     `json:"metrics"`  // JSON object
-	Defects     string     `json:"defects"`  // JSON array
-	Evidence    string     `json:"evidence"` // 请求体 + 响应原文（截断）
-	EvidenceSHA string     `json:"evidence_sha"`
-	StartedAt   *time.Time `json:"started_at,omitempty"`
-	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	LegacyTier    string     `gorm:"column:tier" json:"-"`
+	Group         string     `json:"group"` // gate / format / cache / latency
+	Name          string     `json:"name"`
+	Level         string     `json:"level"`
+	Status        string     `gorm:"index" json:"status"`
+	ResultStatus  string     `gorm:"-" json:"result_status,omitempty"`
+	AutomaticGate bool       `gorm:"-" json:"automatic_gate,omitempty"`
+	ScoreStatus   string     `gorm:"-" json:"score_status,omitempty"`
+	HTTPStatus    int        `json:"http_status"`
+	DurationMs    int64      `json:"duration_ms"`
+	Retries       int        `json:"retries"`
+	RequestID     string     `json:"request_id,omitempty"`
+	Summary       string     `json:"summary"`
+	Metrics       string     `json:"metrics"`  // JSON object
+	Defects       string     `json:"defects"`  // JSON array
+	Evidence      string     `json:"evidence"` // 请求体 + 响应原文（截断）
+	EvidenceSHA   string     `json:"evidence_sha"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 }
 
 func (CaseResult) TableName() string { return "tool_llmadmit_cases" }
@@ -101,6 +105,7 @@ func (CaseResult) TableName() string { return "tool_llmadmit_cases" }
 // CaseAttempt 是单个细则的历史执行记录：原始结果 + 每次单项复测。
 // CaseResult 始终保存当前最新结果；历史选择用于导出。
 type CaseAttempt struct {
+	ScoreGrade  string     `gorm:"-" json:"score_grade,omitempty"`
 	ID          uint       `gorm:"primaryKey" json:"id"`
 	RunID       string     `gorm:"index:idx_llmadmit_attempt,priority:1" json:"run_id"`
 	CaseID      string     `gorm:"index:idx_llmadmit_attempt,priority:2" json:"case_id"`

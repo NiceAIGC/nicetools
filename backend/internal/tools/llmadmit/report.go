@@ -25,6 +25,7 @@ type report struct {
 	Verdict      string          `json:"verdict"`
 	Grade        string          `json:"grade,omitempty"`
 	PassRate     float64         `json:"pass_rate,omitempty"`
+	Quality      *qualityRating  `json:"quality,omitempty"`
 	StopReason   string          `json:"stop_reason,omitempty"`
 	Summary      summary         `json:"summary"`
 	Declarations map[string]bool `json:"declarations"`
@@ -104,33 +105,6 @@ func gradeForRate(rate float64) string {
 		return "C"
 	default:
 		return "D"
-	}
-}
-
-// scoreRun 把用例结果折算成通过率与评级；跳过/豁免不计分母。
-func scoreRun(run *Run, rows []CaseResult) {
-	passed, assessed := 0, 0
-	for _, row := range rows {
-		switch row.Status {
-		case "passed":
-			passed++
-			assessed++
-		case "failed":
-			assessed++
-		}
-	}
-	run.Passed = passed
-	run.Assessed = assessed
-	run.Failed = assessed - passed
-	if assessed == 0 {
-		run.PassRate = 0
-		run.Grade = "—"
-		return
-	}
-	run.PassRate = float64(passed) / float64(assessed) * 100
-	run.Grade = gradeForRate(run.PassRate)
-	if run.SourceRunID != "" {
-		run.Grade = "—"
 	}
 }
 
@@ -218,22 +192,25 @@ type environment struct {
 }
 
 type caseRow struct {
-	CaseID      string          `json:"case_id"`
-	Group       string          `json:"group"`
-	GroupLabel  string          `json:"group_label"`
-	Name        string          `json:"name"`
-	Level       string          `json:"level"`
-	LevelNote   string          `json:"level_note"` // 必过/豁免等含义说明
-	Status      string          `json:"status"`
-	Summary     string          `json:"summary"`
-	HTTPStatus  int             `json:"http_status,omitempty"`
-	RequestID   string          `json:"request_id,omitempty"`
-	DurationMs  int64           `json:"duration_ms"`
-	Retries     int             `json:"retries,omitempty"`
-	Doc         suite.CaseDoc   `json:"doc"`
-	Metrics     json.RawMessage `json:"metrics"`
-	Defects     json.RawMessage `json:"defects"`
-	EvidenceSHA string          `json:"evidence_sha"`
+	CaseID        string          `json:"case_id"`
+	Group         string          `json:"group"`
+	GroupLabel    string          `json:"group_label"`
+	Name          string          `json:"name"`
+	Level         string          `json:"level"`
+	LevelNote     string          `json:"level_note"` // 必过/豁免等含义说明
+	Status        string          `json:"status"`
+	ResultStatus  string          `json:"result_status,omitempty"`
+	AutomaticGate bool            `json:"automatic_gate,omitempty"`
+	ScoreStatus   string          `json:"score_status,omitempty"`
+	Summary       string          `json:"summary"`
+	HTTPStatus    int             `json:"http_status,omitempty"`
+	RequestID     string          `json:"request_id,omitempty"`
+	DurationMs    int64           `json:"duration_ms"`
+	Retries       int             `json:"retries,omitempty"`
+	Doc           suite.CaseDoc   `json:"doc"`
+	Metrics       json.RawMessage `json:"metrics"`
+	Defects       json.RawMessage `json:"defects"`
+	EvidenceSHA   string          `json:"evidence_sha"`
 	// 仅详细报告包含原文（含脱敏 curl 示例）；脱敏报告剔除。
 	Evidence json.RawMessage `json:"evidence,omitempty"`
 }
@@ -454,19 +431,14 @@ func (m *Module) buildReport(run Run, rows []CaseResult, masked bool, channel st
 	}
 	_ = json.Unmarshal([]byte(run.Declarations), &rep.Declarations)
 	isBrief := len(brief) > 0 && brief[0]
+	rows = append([]CaseResult(nil), rows...)
+	rep.Summary = scoreRun(&run, rows)
+	rep.Grade, rep.PassRate, rep.Quality = run.Grade, run.PassRate, run.Quality
+	if run.SourceRunID == "" && run.Preset == "" && run.LegacyTier == "" && run.CaseIDs != "" && run.Quality.Scope == "局部测试" {
+		rep.Environment.PresetName = run.Quality.Scope
+	}
 	rep.Cases, rep.Defects = reportRows(rows, run.BaseURL, masked, m.docMap(run.Suite), isBrief)
 	rep.Brief = isBrief
-	rep.Summary = buildSummary(rows)
-	_, assessed, rate := compliance(rep.Summary)
-	if assessed > 0 {
-		rep.PassRate = rate
-		rep.Grade = gradeForRate(rate)
-	} else {
-		rep.Grade = "—"
-	}
-	if rep.RetestScope != "" {
-		rep.Grade = "—"
-	}
 	return rep
 }
 
@@ -522,19 +494,14 @@ func (m *Module) buildMergedReport(runs []Run, rowsByID map[string][]CaseResult,
 		return merged[i].CaseID < merged[j].CaseID
 	})
 	isBrief := len(brief) > 0 && brief[0]
+	newest.SourceRunID = ""
+	rep.Summary = scoreRun(&newest, merged)
+	rep.Grade, rep.PassRate, rep.Quality = newest.Grade, newest.PassRate, newest.Quality
+	rep.Quality.Scope = "合并结果"
 	rep.Cases, rep.Defects = reportRows(merged, newest.BaseURL, masked, m.docMap(newest.Suite), isBrief)
 	rep.Brief = isBrief
-	rep.Summary = buildSummary(merged)
-	_, assessed, rate := compliance(rep.Summary)
-	if assessed > 0 {
-		rep.PassRate = rate
-		rep.Grade = gradeForRate(rate)
-	} else {
-		rep.Grade = "—"
-	}
-	rep.Verdict = summaryVerdict(rep.Summary)
+	rep.Verdict = summaryVerdict(admissionSummary(merged))
 	if rep.RetestScope != "" {
-		rep.Grade = "—"
 		rep.Environment.PresetName = "合并结果范围"
 	}
 	return rep
@@ -609,7 +576,7 @@ func reportRows(rows []CaseResult, baseURL string, masked bool, docs map[string]
 		cr := caseRow{
 			CaseID: row.CaseID, Group: group, GroupLabel: groupLabel(group),
 			Name: row.Name, Level: row.Level, LevelNote: levelNote(row.Level),
-			Status: row.Status, Summary: row.Summary, HTTPStatus: row.HTTPStatus,
+			Status: row.Status, ResultStatus: row.ResultStatus, AutomaticGate: row.AutomaticGate, ScoreStatus: row.ScoreStatus, Summary: row.Summary, HTTPStatus: row.HTTPStatus,
 			RequestID: row.RequestID, DurationMs: row.DurationMs, Retries: row.Retries,
 			Doc:     docs[row.CaseID],
 			Metrics: optionalReportJSON(row.Metrics), Defects: optionalReportJSON(row.Defects),
@@ -726,6 +693,14 @@ func renderMarkdown(rep report) string {
 		fmt.Fprintf(&b, "| 任务备注 | %s |\n", rep.Environment.TaskNote)
 	}
 	b.WriteString("\n")
+	if rep.Quality != nil {
+		n, gates := rep.Quality.Selection, rep.Quality.Gates
+		fmt.Fprintf(&b, "> 勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 计分 %d\n\n", n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed)
+		fmt.Fprintf(&b, "> 勾选结果 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d · 未执行 %d · 豁免 %d\n\n", n.Passed, n.Failed, n.Inconclusive, n.Observation, n.Unexecuted, n.Exempt)
+		for _, line := range rep.Quality.notes() {
+			fmt.Fprintf(&b, "> %s\n\n", line)
+		}
+	}
 	if len(rep.Merged) > 0 {
 		fmt.Fprintf(&b, "本报告合并自 %d 次测试：\n\n| 任务 | 范围 | 完成时间 | 结论 |\n|---|---|---|---|\n", len(rep.Merged))
 		for _, item := range rep.Merged {
@@ -764,7 +739,7 @@ func renderMarkdown(rep report) string {
 			fmt.Fprintf(&b, "\n### %s\n\n| 用例 | 名称 | 级别 | 结论 | HTTP | 耗时(ms) |\n|---|---|---|---|---|---|\n", c.GroupLabel)
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %d |\n",
-			c.CaseID, c.Name, c.LevelNote, statusText(c.Status), c.HTTPStatus, c.DurationMs)
+			c.CaseID, c.Name, c.LevelNote, statusText(reportCaseStatus(c)), c.HTTPStatus, c.DurationMs)
 	}
 	b.WriteString("\n## 用例详情\n\n")
 	for _, c := range rep.Cases {
@@ -815,6 +790,7 @@ func renderChartsMD(b *strings.Builder, cases []caseRow) {
 			continue
 		}
 		if hasPerformanceMetrics(m) {
+			applyPerformanceReview(m, c.ScoreStatus)
 			rows = append(rows, benchmarkRowMD{label: c.CaseID, m: m})
 		}
 		for _, key := range sortedKeys(m) {
@@ -900,42 +876,12 @@ type benchmarkRowMD struct {
 	m     map[string]any
 }
 
-// benchmarkVerdictAllMD 与 PDF 的一眼结论同源：多少档位四项延迟全部达标。
 func benchmarkVerdictAllMD(rows []benchmarkRowMD) string {
-	total, allPass := 0, 0
+	counts := map[string]int{}
 	for _, row := range rows {
-		checked, failed := false, false
-		for _, item := range []struct{ key, target string }{
-			{"ttft_p50_ms", "target_ttft_p50_ms"},
-			{"ttft_p95_ms", "target_ttft_p95_ms"},
-			{"tpot_p50_ms", "target_tpot_p50_ms"},
-			{"e2e_p90_ms", "target_e2e_p90_ms"},
-		} {
-			value, hasValue := numberMetric(row.m, item.key)
-			target, hasTarget := numberMetric(row.m, item.target)
-			if !hasValue || !hasTarget {
-				continue
-			}
-			checked = true
-			if value > target {
-				failed = true
-			}
-		}
-		if !checked {
-			continue
-		}
-		total++
-		if !failed {
-			allPass++
-		}
+		counts[benchmarkReportAssessment(row.m)]++
 	}
-	if total == 0 {
-		return "⚪ 暂无可判定的延迟门槛"
-	}
-	if allPass == total {
-		return fmt.Sprintf("🟢 %d 档四项延迟全部达标", total)
-	}
-	return fmt.Sprintf("🔴 %d 档中仅 %d 档四项延迟全部达标", total, allPass)
+	return fmt.Sprintf("性能 SLA · %d 档达标 · %d 档未达标 · %d 档证据不足", counts["passed"], counts["failed"], counts["inconclusive"])
 }
 
 func scoredMetricMD(metrics map[string]any, key, targetKey string, decimals int, suffix string, higher bool) string {
@@ -958,40 +904,14 @@ func scoredMetricMD(metrics map[string]any, key, targetKey string, decimals int,
 }
 
 func benchmarkVerdictMD(metrics map[string]any) string {
-	checks := 0
-	passed := 0
-	for _, item := range []struct {
-		key, target string
-		higher      bool
-	}{
-		{"ttft_p50_ms", "target_ttft_p50_ms", false},
-		{"ttft_p95_ms", "target_ttft_p95_ms", false},
-		{"tpot_p50_ms", "target_tpot_p50_ms", false},
-		{"e2e_p90_ms", "target_e2e_p90_ms", false},
-		{"success_rate_percent", "target_success_rate_percent", true},
-		{"cache_hit_rate_percent", "target_cache_hit_rate_percent", true},
-	} {
-		value, ok := numberMetric(metrics, item.key)
-		target, hasTarget := numberMetric(metrics, item.target)
-		if !ok || !hasTarget {
-			continue
-		}
-		checks++
-		pass := value >= target
-		if !item.higher {
-			pass = value <= target
-		}
-		if pass {
-			passed++
-		}
+	switch benchmarkReportAssessment(metrics) {
+	case "passed":
+		return "🟢 性能 SLA 达标"
+	case "failed":
+		return "🔴 性能 SLA 未达标"
+	default:
+		return "⚪ 性能证据不足"
 	}
-	if checks == 0 {
-		return "⚪ 暂无完整判定"
-	}
-	if passed == checks {
-		return fmt.Sprintf("🟢 达标（%d/%d）", passed, checks)
-	}
-	return fmt.Sprintf("🔴 需关注（%d/%d）", passed, checks)
 }
 
 func statusText(status string) string {
@@ -1001,9 +921,13 @@ func statusText(status string) string {
 	case "failed":
 		return "❌ 失败"
 	case "exempt":
-		return "⏭ 跳过"
-	case "skipped":
-		return "⏭ 跳过"
+		return "⏭ 豁免"
+	case "skipped", "unexecuted":
+		return "⏭ 未执行"
+	case "observation":
+		return "仅诊断"
+	case "inconclusive":
+		return "证据不足"
 	case "running":
 		return "🔄 运行中"
 	default:
@@ -1014,7 +938,7 @@ func statusText(status string) string {
 // renderCaseDetail 渲染单用例详情：说明、判据、级别含义、实测摘要、请求（脱敏 curl）与响应原文。
 func renderCaseDetail(b *strings.Builder, c caseRow, masked bool) {
 	fmt.Fprintf(b, "### %s %s\n\n", c.CaseID, c.Name)
-	fmt.Fprintf(b, "- **级别**：%s\n- **结论**：%s", c.LevelNote, statusText(c.Status))
+	fmt.Fprintf(b, "- **级别**：%s\n- **结论**：%s", c.LevelNote, statusText(reportCaseStatus(c)))
 	if c.HTTPStatus != 0 {
 		fmt.Fprintf(b, "（HTTP %d）", c.HTTPStatus)
 	}

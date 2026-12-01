@@ -2,7 +2,11 @@ package k3
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -11,28 +15,83 @@ import (
 
 func TestProV2VideoRequiresBothDistinctColors(t *testing.T) {
 	for _, tc := range []struct {
-		answers []string
-		want    string
+		name     string
+		answers  []string
+		want     string
+		warnings int
 	}{
-		{[]string{"红色。", "蓝色"}, suite.StatusPassed},
-		{[]string{"红或蓝", "蓝色"}, suite.StatusFailed},
-		{[]string{"", "蓝色"}, suite.StatusSkipped},
+		{"exact", []string{"红色。", "蓝色"}, suite.StatusPassed, 0},
+		{"production reply", []string{"从视频的00:00到00:04，每一帧的画面都显示出纯红色。\n因此，视频的主体颜色是红色。", "通过观察视频截图，从 00:00 到 00:04 的所有画面均呈现出纯蓝色，没有出现任何红色。因此，视频的主体颜色是蓝色，且该颜色从视频一开始就存在。\n\n在第 0 秒"}, suite.StatusPassed, 2},
+		{"negated distractor", []string{"红色", "不是红色而是蓝色"}, suite.StatusPassed, 1},
+		{"negated correct color", []string{"红色", "主体不是蓝色，而是红色。"}, suite.StatusFailed, 0},
+		{"swapped long answers", []string{"主体是蓝色。", "视频的主体颜色是红色。"}, suite.StatusFailed, 0},
+		{"another color", []string{"主体是绿色。", "蓝色"}, suite.StatusFailed, 0},
+		{"ambiguous", []string{"红或蓝", "蓝色"}, suite.StatusSkipped, 0},
+		{"alternate claim", []string{"红色", "主体颜色是蓝色，或者红色。"}, suite.StatusSkipped, 0},
+		{"explicit uncertainty", []string{"无法判断，主体是红色。", "蓝色"}, suite.StatusSkipped, 0},
+		{"contradictory", []string{"主体是红色。主体是蓝色。", "蓝色"}, suite.StatusSkipped, 0},
+		{"only excludes other color", []string{"红色", "没有出现任何红色。"}, suite.StatusSkipped, 0},
+		{"unavailable", []string{"", "蓝色"}, suite.StatusSkipped, 0},
 	} {
-		next := 0
-		c := &suite.CaseCtx{Context: context.Background(), CompareChat: func(body map[string]any) suite.CallResult {
-			message := body["messages"].([]any)[0].(map[string]any)
-			if body["max_completion_tokens"] != 4096 || !strings.Contains(fmt.Sprint(message["content"]), "data:video/mp4;base64,") {
-				t.Fatal("expected inline MP4 and modern budget")
+		t.Run(tc.name, func(t *testing.T) {
+			next := 0
+			c := &suite.CaseCtx{Context: context.Background(), CompareChat: func(body map[string]any) suite.CallResult {
+				message := body["messages"].([]any)[0].(map[string]any)
+				if body["max_completion_tokens"] != 4096 || !strings.Contains(fmt.Sprint(message["content"]), "data:video/mp4;base64,") {
+					t.Fatal("expected inline MP4 and modern budget")
+				}
+				answer := tc.answers[next]
+				next++
+				if answer == "" {
+					return suite.CallResult{HTTPStatus: 429}
+				}
+				return proTestReply(answer, "stop", "")
+			}}
+			if got := proInlineVideoV2(c); got.Status != tc.want || len(got.Evidence) != 2 {
+				t.Fatalf("%+v: %v", tc, got.Status)
+			} else if got.Status == suite.StatusPassed && len(got.Defects) != tc.warnings {
+				t.Fatalf("unexpected format warnings: %+v", got.Defects)
+			} else if got.Status == suite.StatusSkipped && got.Metrics["assessment"] != "inconclusive" {
+				t.Fatalf("missing inconclusive assessment: %+v", got)
 			}
-			answer := tc.answers[next]
-			next++
-			if answer == "" {
-				return suite.CallResult{HTTPStatus: 429}
-			}
-			return proTestReply(answer, "stop", "")
-		}}
-		if got := proInlineVideoV2(c); got.Status != tc.want || len(got.Evidence) != 2 {
-			t.Fatalf("%+v: %v", tc, got.Status)
+		})
+	}
+}
+
+func TestProVideoWireRequestMatchesEvidence(t *testing.T) {
+	requests := make(chan map[string]any, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		answer := "红色"
+		if len(requests) == 1 {
+			answer = "主体为蓝色，没有红色。"
+		}
+		requests <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"object":"chat.completion","choices":[{"message":{"content":%q,"reasoning_content":"在第 0 秒"},"finish_reason":"stop"}]}`, answer)
+	}))
+	defer server.Close()
+	c := &suite.CaseCtx{Context: context.Background(), Client: suite.NewClient(),
+		Target: suite.Target{BaseURL: server.URL, Model: ProModel}}
+	out := proInlineVideoV2(c)
+	if out.Status != suite.StatusPassed || len(requests) != 2 || len(out.Evidence) != 2 {
+		t.Fatalf("unexpected response: %s, requests=%d, evidence=%d", out.Status, len(requests), len(out.Evidence))
+	}
+	for i, clip := range [][]byte{redMP4, blueMP4} {
+		wire := <-requests
+		want := map[string]any{"model": ProModel, "reasoning_effort": "low", "max_completion_tokens": float64(4096),
+			"messages": videoMsg("这段视频主体是红色还是蓝色？只回答一种颜色。", videoDataURI(clip))}
+		if !reflect.DeepEqual(wire, want) {
+			t.Fatalf("request %d changed", i+1)
+		}
+		var exported map[string]any
+		if err := json.Unmarshal([]byte(out.Evidence[i].Request), &exported); err != nil || !reflect.DeepEqual(exported, truncateMedia(wire)) {
+			t.Fatalf("request %d evidence differs from wire body beyond media abbreviation: %v", i+1, err)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"nicetools/backend/internal/service"
+	"nicetools/backend/internal/tools/llmadmit/k3"
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
 
@@ -116,9 +117,11 @@ func (r *Runner) runCaseAttempt(runID, caseID string, target suite.Case, attempt
 	}
 	run, err := r.loadRun(runID)
 	if err != nil {
-		r.finishAttempt(attempt, suite.Outcome{Status: suite.StatusFailed, Summary: "任务不存在"})
+		r.finishAttempt(attempt, suite.Outcome{Status: suite.StatusFailed, Summary: "任务不存在"}, false)
 		return
 	}
+	// The corrected video criterion belongs to this attempt, never to the stored initial verdict.
+	preserveReport := caseID == "M-30" && k3.IsProSuite(run.Suite) && run.Suite != k3.ProSuiteID
 	start := time.Now()
 	attempt.Status, attempt.StartedAt = "running", &start
 	r.db.Save(&attempt)
@@ -160,7 +163,9 @@ func (r *Runner) runCaseAttempt(runID, caseID string, target suite.Case, attempt
 				finished := time.Now()
 				attempt.FinishedAt = &finished
 				attempt.DurationMs = finished.Sub(start).Milliseconds()
-				attempt.AttemptNo = 0 // not applied to current result
+				if !preserveReport {
+					attempt.AttemptNo = 0 // not applied to current result
+				}
 				r.db.Save(&attempt)
 				return
 			}
@@ -176,10 +181,10 @@ func (r *Runner) runCaseAttempt(runID, caseID string, target suite.Case, attempt
 		}()
 		out = target.Run(caseCtx)
 	}()
-	r.finishAttempt(attempt, out)
+	r.finishAttempt(attempt, out, !preserveReport)
 }
 
-func (r *Runner) finishAttempt(attempt CaseAttempt, out suite.Outcome) {
+func (r *Runner) finishAttempt(attempt CaseAttempt, out suite.Outcome, updateReport bool) {
 	if out.Status == "" || out.Status == suite.StatusRunning {
 		out.Status = suite.StatusFailed
 		out.Summary = "复测未产出结论"
@@ -211,7 +216,7 @@ func (r *Runner) finishAttempt(attempt CaseAttempt, out suite.Outcome) {
 		attempt.Retries += ev.Retries
 	}
 	r.db.Save(&attempt)
-	if attempt.AttemptNo > 0 {
+	if updateReport && attempt.AttemptNo > 0 {
 		r.applyAttempt(attempt)
 	}
 }
@@ -246,23 +251,15 @@ func (r *Runner) recomputeRun(runID string) {
 	if err := r.db.Where("run_id = ?", runID).Find(&rows).Error; err != nil {
 		return
 	}
-	counts := map[string]int{}
-	inconclusive := 0
-	for _, row := range rows {
-		if row.Status == suite.StatusFailed {
-			counts[normalizeLevel(row.Level)]++
-		} else if diagnosticInconclusive(row.Status, []byte(row.Metrics)) {
-			inconclusive++
-		}
-	}
-	verdict := verdictText(counts)
+	admission := admissionSummary(rows)
+	verdict := summaryVerdict(admission)
 	status := runSucceeded
-	if verdict != "0 项未通过" {
+	if admission.Failed > 0 {
 		status = runFailed
 	}
 	now := time.Now()
 	r.db.Model(&Run{}).Where("id = ?", runID).Updates(map[string]any{
-		"status": status, "verdict": retestVerdict(run, annotateInconclusive(verdict, inconclusive)), "finished_at": &now, "stop_reason": "",
+		"status": status, "verdict": retestVerdict(run, verdict), "finished_at": &now, "stop_reason": "",
 	})
 }
 
@@ -286,6 +283,14 @@ func (m *Module) runCaseAttempts(runID string) ([]map[string]any, error) {
 	byCase := map[string][]CaseAttempt{}
 	for _, a := range attempts {
 		a.Evidence = ""
+		if a.AttemptNo > 0 {
+			switch a.Status {
+			case suite.StatusPassed:
+				a.ScoreGrade = gradeForRate(100)
+			case suite.StatusFailed:
+				a.ScoreGrade = gradeForRate(0)
+			}
+		}
 		byCase[a.CaseID] = append(byCase[a.CaseID], a)
 	}
 	out := make([]map[string]any, 0, len(rows))
@@ -325,11 +330,12 @@ func attemptsToCase(row CaseResult, attempt *CaseAttempt) CaseResult {
 }
 
 // customExportRows 按 case -> attempt id 映射选择历史结果；缺省取当前。
-func (m *Module) customExportRows(runID string, sources map[string]string, caseIDs []string) ([]CaseResult, error) {
+func (m *Module) customExportRows(run Run, sources map[string]string, caseIDs []string) ([]CaseResult, error) {
 	var rows []CaseResult
-	if err := m.db.Where("run_id = ?", runID).Order("seq ASC").Find(&rows).Error; err != nil {
+	if err := m.db.Where("run_id = ?", run.ID).Order("seq ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	rows = reconcileRunRows(run, rows)
 	if caseIDs != nil {
 		selected := make(map[string]bool, len(caseIDs))
 		for _, id := range caseIDs {
@@ -351,7 +357,7 @@ func (m *Module) customExportRows(runID string, sources map[string]string, caseI
 		return rows, nil
 	}
 	var attempts []CaseAttempt
-	if err := m.db.Where("run_id = ?", runID).Find(&attempts).Error; err != nil {
+	if err := m.db.Where("run_id = ?", run.ID).Find(&attempts).Error; err != nil {
 		return nil, err
 	}
 	byID := map[string]CaseAttempt{}

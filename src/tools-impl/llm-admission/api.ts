@@ -9,6 +9,8 @@ export interface SuiteCase {
   group: string;
   capability?: string;
   default_skip?: boolean;
+  disabled?: boolean;
+  default_mode?: "skip" | "exempt";
   doc: { purpose: string; method: string; expect: string; ref: string };
 }
 
@@ -18,7 +20,18 @@ export interface SuiteInfo {
   default_model: string;
   capabilities: { key: string; label: string }[];
   cases: SuiteCase[];
-  presets: { key: string; label: string; hint: string }[];
+  presets: { key: string; label: string; hint: string; min_minutes?: number; max_minutes?: number }[];
+}
+
+interface CaseCounts {
+  total: number;
+  executed: number;
+  passed: number;
+  failed: number;
+  inconclusive: number;
+  observation: number;
+  unexecuted: number;
+  exempt: number;
 }
 
 export interface Run {
@@ -49,6 +62,20 @@ export interface Run {
   assessed?: number;
   pass_rate?: number;
   grade?: string;
+  quality?: {
+    selection: CaseCounts;
+    gates: CaseCounts;
+    scope: string;
+    inconclusive: number;
+    observation: number;
+    unexecuted: number;
+    exempt: number;
+    critical_failures?: string[];
+    performance_failures?: string[];
+    original_grade?: string;
+    historical_review?: boolean;
+    limitation?: string;
+  };
   progress?: {
     case_id: string;
     case_name: string;
@@ -86,6 +113,9 @@ export interface CaseRow {
   name: string;
   level: string;
   status: "pending" | "running" | "passed" | "failed" | "exempt" | "skipped";
+  result_status?: "passed" | "failed" | "exempt" | "unexecuted" | "observation" | "inconclusive";
+  automatic_gate?: boolean;
+  score_status?: "passed" | "failed" | "inconclusive" | "observation";
   http_status: number;
   duration_ms: number;
   retries: number;
@@ -99,6 +129,7 @@ export interface CaseAttempt {
   run_id: string;
   case_id: string;
   attempt_no: number;
+  score_grade?: string;
   source: "original" | "recheck" | string;
   status: string;
   http_status: number;
@@ -143,6 +174,7 @@ export interface CaseEvidence {
 }
 
 export interface CreateInput {
+  explicit_capabilities?: boolean;
   base_url: string;
   api_key: string;
   model: string;
@@ -153,7 +185,6 @@ export interface CreateInput {
   case_overrides: Record<string, "skip" | "exempt">;
   case_ids?: string[];
   source_run_id?: string;
-  confirm_model_alias?: boolean;
   task_note?: string;
   domain_note?: string;
   domain_note_dirty?: boolean;
