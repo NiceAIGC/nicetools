@@ -71,7 +71,10 @@ function regroupByHost(groups: DomainGroup[]): DomainGroup[] {
 }
 
 function groupMatches(group: DomainGroup, query: string, status: string, model: string): boolean {
-  if (model && !group.models.includes(model)) return false;
+  const models = group.models ?? [];
+  const hosts = group.hosts ?? [];
+  const channels = group.channels ?? [];
+  if (model && !models.includes(model)) return false;
   const gs = groupStatus(group);
   if (status === "active" && !group.active_count) return false;
   if (status === "failed" && !(gs === "failed" || group.last_completed?.status === "failed")) return false;
@@ -79,7 +82,7 @@ function groupMatches(group: DomainGroup, query: string, status: string, model: 
   if (status === "paused" && gs !== "paused") return false;
   if (!query) return true;
   const q = query.toLowerCase();
-  return [group.domain, group.note, ...group.hosts, ...group.models, ...group.channels, ...group.runs.map((r) => `${r.id} ${r.task_note || ""}`)].join(" ").toLowerCase().includes(q);
+  return [group.domain, group.note, ...hosts, ...models, ...channels, ...group.runs.map((r) => `${r.id} ${r.task_note || ""}`)].join(" ").toLowerCase().includes(q);
 }
 
 export default function ReportPage({ suites, onStats, onRetest }: { suites: SuiteInfo[]; onRetest: (draft: import("../api").BatchRetest) => void; onStats?: (stats: { runs: number; active: number }) => void }) {
