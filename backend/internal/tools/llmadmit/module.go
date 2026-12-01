@@ -84,7 +84,24 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 }
 
 func (m *Module) suites(c *gin.Context) {
-	c.JSON(200, Suites())
+	standards := Suites()
+	var configs []CaseCfg
+	if err := m.db.Where("mode <> ?", "").Find(&configs).Error; err != nil {
+		module.Fail(c, service.DBError(err))
+		return
+	}
+	modes := make(map[[2]string]string, len(configs))
+	for _, cfg := range configs {
+		modes[[2]string{cfg.Suite, cfg.CaseID}] = cfg.Mode
+	}
+	for i := range standards {
+		s := &standards[i]
+		for j := range s.Cases {
+			item := &s.Cases[j]
+			item.DefaultMode = modes[[2]string{caseConfigSuiteID(s.ID), item.ID}]
+		}
+	}
+	c.JSON(200, standards)
 }
 
 // requireAdminUser 要求登录且为管理员（后台配置接口用）。
@@ -427,19 +444,20 @@ func normalizeBaseURL(raw string) string {
 }
 
 type createInput struct {
-	SourceRunID     string            `json:"source_run_id"`
-	BaseURL         string            `json:"base_url"`
-	APIKey          string            `json:"api_key"`
-	Model           string            `json:"model"`
-	Channel         string            `json:"channel"`
-	TaskNote        string            `json:"task_note"`
-	DomainNote      string            `json:"domain_note"`
-	DomainNoteDirty bool              `json:"domain_note_dirty"`
-	Suite           string            `json:"suite"`
-	Preset          string            `json:"preset"`
-	Declarations    map[string]bool   `json:"declarations"`
-	Overrides       map[string]string `json:"case_overrides"`
-	CaseIDs         []string          `json:"case_ids"`
+	ExplicitCapabilities bool              `json:"explicit_capabilities"`
+	SourceRunID          string            `json:"source_run_id"`
+	BaseURL              string            `json:"base_url"`
+	APIKey               string            `json:"api_key"`
+	Model                string            `json:"model"`
+	Channel              string            `json:"channel"`
+	TaskNote             string            `json:"task_note"`
+	DomainNote           string            `json:"domain_note"`
+	DomainNoteDirty      bool              `json:"domain_note_dirty"`
+	Suite                string            `json:"suite"`
+	Preset               string            `json:"preset"`
+	Declarations         map[string]bool   `json:"declarations"`
+	Overrides            map[string]string `json:"case_overrides"`
+	CaseIDs              []string          `json:"case_ids"`
 }
 
 func (m *Module) create(c *gin.Context) {
@@ -506,7 +524,7 @@ func (m *Module) create(c *gin.Context) {
 	if user := module.CurrentUser(c); user != nil {
 		actor = user.Username
 	}
-	run, err := m.runner.StartWithCases(actor, chosen, suite.Target{BaseURL: input.BaseURL, APIKey: input.APIKey, Model: input.Model}, preset, input.Channel, declarations, input.Overrides, input.CaseIDs, input.SourceRunID)
+	run, err := m.runner.startWithCases(actor, chosen, suite.Target{BaseURL: input.BaseURL, APIKey: input.APIKey, Model: input.Model}, preset, input.Channel, declarations, input.Overrides, input.CaseIDs, input.SourceRunID, input.ExplicitCapabilities)
 	if err != nil {
 		module.Fail(c, err)
 		return

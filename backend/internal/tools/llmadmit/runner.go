@@ -174,9 +174,17 @@ func (r *Runner) Start(createdBy string, s suite.Suite, target suite.Target, pre
 // preset 决定默认跑哪一组用例（空 = 全测）；caseIDs 非空时只跑显式用例并自动带上闸门；
 // overrides 为用例级自定义（skip=不测试 / exempt=手动豁免），键不存在的用例或非法取值直接报错。
 func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Target, preset suite.Group, channel string, declarations map[string]bool, overrides map[string]string, caseIDs []string, sources ...string) (Run, error) {
+	var sourceID string
+	if len(sources) > 0 {
+		sourceID = sources[0]
+	}
+	return r.startWithCases(createdBy, s, target, preset, channel, declarations, overrides, caseIDs, sourceID, false)
+}
+
+func (r *Runner) startWithCases(createdBy string, s suite.Suite, target suite.Target, preset suite.Group, channel string, declarations map[string]bool, overrides map[string]string, caseIDs []string, sourceID string, explicitCapabilities bool) (Run, error) {
 	var source Run
-	if len(sources) > 0 && sources[0] != "" {
-		if err := r.db.Select("id", "status", "suite", "model").First(&source, "id = ?", sources[0]).Error; err != nil {
+	if sourceID != "" {
+		if err := r.db.Select("id", "status", "suite", "model").First(&source, "id = ?", sourceID).Error; err != nil {
 			return Run{}, service.DBError(err)
 		}
 		switch source.Status {
@@ -185,7 +193,7 @@ func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Ta
 			return Run{}, service.Problem(409, "原任务结束后才能复测")
 		}
 	}
-	if (caseIDs != nil || source.ID != "") && len(caseIDs) == 0 {
+	if (caseIDs != nil || source.ID != "" || explicitCapabilities) && len(caseIDs) == 0 {
 		return Run{}, service.Problem(400, "至少选择一个用例")
 	}
 	selected := s.Select(preset)
@@ -244,12 +252,17 @@ func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Ta
 	for id, mode := range overrides {
 		merged[id] = mode
 	}
-	if source.ID != "" {
+	if source.ID != "" || explicitCapabilities {
 		runnable := false
 		for _, c := range selected {
 			if c.Group == suite.GroupGate {
-				delete(merged, c.ID)
+				if source.ID != "" {
+					delete(merged, c.ID)
+				}
 				continue
+			}
+			if explicitCapabilities && c.Disabled {
+				merged[c.ID] = "skip"
 			}
 			if merged[c.ID] == "" && (c.Capability == "" || declarations[c.Capability]) && c.ID != "M-51" && c.ID != "M-52" {
 				runnable = true
@@ -271,7 +284,7 @@ func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Ta
 		}
 	}
 	// 显式勾选用例时，勾选即视为要求验证该能力，自动声明对应能力。
-	if len(caseIDs) > 0 && source.ID == "" {
+	if len(caseIDs) > 0 && source.ID == "" && !explicitCapabilities {
 		for _, c := range selected {
 			if c.Capability != "" {
 				declarations[c.Capability] = true

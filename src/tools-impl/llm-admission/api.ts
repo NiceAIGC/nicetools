@@ -9,6 +9,8 @@ export interface SuiteCase {
   group: string;
   capability?: string;
   default_skip?: boolean;
+  disabled?: boolean;
+  default_mode?: "skip" | "exempt";
   doc: { purpose: string; method: string; expect: string; ref: string };
 }
 
@@ -18,7 +20,7 @@ export interface SuiteInfo {
   default_model: string;
   capabilities: { key: string; label: string }[];
   cases: SuiteCase[];
-  presets: { key: string; label: string; hint: string }[];
+  presets: { key: string; label: string; hint: string; min_minutes?: number; max_minutes?: number }[];
 }
 
 export interface Run {
@@ -143,6 +145,7 @@ export interface CaseEvidence {
 }
 
 export interface CreateInput {
+  explicit_capabilities?: boolean;
   base_url: string;
   api_key: string;
   model: string;

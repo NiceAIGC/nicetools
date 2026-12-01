@@ -60,6 +60,7 @@ func ProSuite() suite.Suite {
 			proReplace(c, proContext, "校准约 950k 输入，实际 usage ≥900k，头中尾三码全部正确")
 		case "M-07", "M-45", "M-46", "M-B5", "M-B6":
 			c.Level, c.DefaultSkip = suite.LevelRecord, true
+			c.Disabled = true
 			proReplace(c, proInactive, "保留用例 ID。现有短预算验证已覆盖核心契约，或旧探针存在高额生成风险")
 		case "F-01", "F-02", "M-30", "M-30B", "M-47":
 			switch c.ID {
