@@ -432,6 +432,9 @@ func (m *Module) buildReport(run Run, rows []CaseResult, masked bool, channel st
 	rows = append([]CaseResult(nil), rows...)
 	rep.Summary = scoreRun(&run, rows)
 	rep.Grade, rep.PassRate, rep.Quality = run.Grade, run.PassRate, run.Quality
+	if run.SourceRunID == "" && run.Preset == "" && run.LegacyTier == "" && run.CaseIDs != "" && run.Quality.Scope == "局部测试" {
+		rep.Environment.PresetName = run.Quality.Scope
+	}
 	rep.Cases, rep.Defects = reportRows(rows, run.BaseURL, masked, m.docMap(run.Suite), isBrief)
 	rep.Brief = isBrief
 	return rep

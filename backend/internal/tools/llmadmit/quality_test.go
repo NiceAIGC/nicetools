@@ -29,7 +29,7 @@ func TestQualityUsesCatalogScopeAndKeepsAdmissionSeparate(t *testing.T) {
 		}
 		t.Logf("%s 完整准入 %s %d/%d", standard.ID, report.Grade, report.Summary.Passed, len(rows))
 	}
-	run := Run{Suite: "k3.1-pro-v2.2", Status: runFailed}
+	run := Run{Suite: "k3.1-pro-v2.2", Status: runFailed, CaseIDs: "M-43,M-39,F-08"}
 	rows := []CaseResult{
 		{CaseID: "B-4K", Group: suite.GroupLatency, Level: "P2", Status: suite.StatusFailed, Metrics: "{\"admission_observation\":true}"},
 		{CaseID: "B-12K", Group: suite.GroupLatency, Level: "P2", Status: suite.StatusPassed, Metrics: "{\"admission_observation\":true}"},
@@ -51,6 +51,9 @@ func TestQualityUsesCatalogScopeAndKeepsAdmissionSeparate(t *testing.T) {
 		t.Fatalf("unexpected run %+v quality %+v summary %+v", run, run.Quality, s)
 	}
 	rep := (&Module{}).buildReport(run, rows, true, "")
+	if rep.Environment.PresetName != "局部测试" {
+		t.Fatalf("explicit case selection was presented as %q", rep.Environment.PresetName)
+	}
 	md := renderMarkdown(rep)
 	for _, want := range []string{"必过项失败 · M-43", "性能不达标 · B-4K", "证据不足"} {
 		if !strings.Contains(md, want) {
