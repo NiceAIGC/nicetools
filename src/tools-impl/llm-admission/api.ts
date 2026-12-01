@@ -153,7 +153,6 @@ export interface CreateInput {
   case_overrides: Record<string, "skip" | "exempt">;
   case_ids?: string[];
   source_run_id?: string;
-  confirm_model_alias?: boolean;
   task_note?: string;
   domain_note?: string;
   domain_note_dirty?: boolean;

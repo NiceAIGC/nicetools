@@ -427,20 +427,19 @@ func normalizeBaseURL(raw string) string {
 }
 
 type createInput struct {
-	ConfirmModelAlias bool              `json:"confirm_model_alias"`
-	SourceRunID       string            `json:"source_run_id"`
-	BaseURL           string            `json:"base_url"`
-	APIKey            string            `json:"api_key"`
-	Model             string            `json:"model"`
-	Channel           string            `json:"channel"`
-	TaskNote          string            `json:"task_note"`
-	DomainNote        string            `json:"domain_note"`
-	DomainNoteDirty   bool              `json:"domain_note_dirty"`
-	Suite             string            `json:"suite"`
-	Preset            string            `json:"preset"`
-	Declarations      map[string]bool   `json:"declarations"`
-	Overrides         map[string]string `json:"case_overrides"`
-	CaseIDs           []string          `json:"case_ids"`
+	SourceRunID     string            `json:"source_run_id"`
+	BaseURL         string            `json:"base_url"`
+	APIKey          string            `json:"api_key"`
+	Model           string            `json:"model"`
+	Channel         string            `json:"channel"`
+	TaskNote        string            `json:"task_note"`
+	DomainNote      string            `json:"domain_note"`
+	DomainNoteDirty bool              `json:"domain_note_dirty"`
+	Suite           string            `json:"suite"`
+	Preset          string            `json:"preset"`
+	Declarations    map[string]bool   `json:"declarations"`
+	Overrides       map[string]string `json:"case_overrides"`
+	CaseIDs         []string          `json:"case_ids"`
 }
 
 func (m *Module) create(c *gin.Context) {
@@ -450,7 +449,6 @@ func (m *Module) create(c *gin.Context) {
 		return
 	}
 	input.BaseURL = normalizeBaseURL(input.BaseURL)
-	input.Model = strings.TrimSpace(input.Model)
 	u, err := url.Parse(input.BaseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		module.Fail(c, service.Problem(400, "网关地址须为 http(s) URL"))
@@ -473,15 +471,8 @@ func (m *Module) create(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(input.Model) == "" {
-		input.Model = chosen.DefaultModel
-	}
-	if k3.IsK3Suite(input.Suite) && !strings.EqualFold(input.Model, "kimi-k3") && !input.ConfirmModelAlias {
-		var source Run
-		if input.SourceRunID == "" || m.db.Select("id", "suite", "model").First(&source, "id = ?", input.SourceRunID).Error != nil ||
-			source.Suite != input.Suite || source.Model != input.Model {
-			module.Fail(c, service.Problem(400, "请确认自定义模型名是 K3 路由别名，或选择对应的准入标准"))
-			return
-		}
+		module.Fail(c, service.Problem(400, "请填写模型名称"))
+		return
 	}
 	if !service.Bounded(input.Model, 64) || !service.Bounded(input.Channel, 64) {
 		module.Fail(c, service.Problem(400, "模型或渠道名称过长"))

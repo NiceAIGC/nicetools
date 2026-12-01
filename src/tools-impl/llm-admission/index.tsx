@@ -93,7 +93,6 @@ export default function LlmAdmission() {
   const [baseURL, setBaseURL] = useState(savedTarget.base_url);
   const [apiKey, setAPIKey] = useState(savedTarget.api_key);
   const [model, setModel] = useState(savedTarget.model);
-  const [confirmedAlias, setConfirmedAlias] = useState("");
   const [domainNote, setDomainNote] = useState("");
   const [taskNote, setTaskNote] = useState("");
   const [detectedDomain, setDetectedDomain] = useState("");
@@ -193,15 +192,9 @@ export default function LlmAdmission() {
     : undefined;
   const legacyRetest = !!historicalSuite;
   const standardChoices = historicalSuite ? [historicalSuite] : current;
-  const suite = standardChoices.find((s) => s.id === suiteId)
-    ?? [...standardChoices].reverse().find((s) => s.default_model === model.trim())
-    ?? standardChoices[0];
-  const normalizedModel = model.trim().toLowerCase();
-  const historicMatch = !!batch && batch.run.suite === suite?.id && batch.run.model === model.trim();
-  const requiresAlias = !!suite && isK3Standard(suite.id) && !!normalizedModel && normalizedModel !== "kimi-k3" && !historicMatch;
-  const acceptsModel = historicMatch || (suite?.id.startsWith("k3.1-pro-v")
-    ? normalizedModel === "kimi-k3.1-pro"
-    : !normalizedModel.startsWith("kimi-k3.1-pro") && (!requiresAlias || model.trim() === confirmedAlias));
+  const suite = standardChoices.find((s) => s.id === suiteId) ?? standardChoices[0];
+  const modelTooLong = Array.from(model).length > 64;
+  const validModel = !!model.trim() && !modelTooLong;
   const groupRank = ["gate", "format", "cache", "latency"];
   const allCases = suite?.cases ?? [];
   const presetCases = allCases.filter((c) => caseInPreset(c, preset));
@@ -269,17 +262,6 @@ export default function LlmAdmission() {
     void lookupDomain(draft.run.base_url);
   };
 
-  const changeModel = (value: string) => {
-    setModel(value);
-    if (legacyRetest || (batch && batch.run.model === value.trim() && batch.run.suite === suite?.id)) return;
-    const matched = [...standardChoices].reverse().find((candidate) => candidate.default_model === value.trim());
-    if (!matched || matched.id === suite?.id) return;
-    setSuiteId(matched.id);
-    if (batch) {
-      setSelectedCases(new Set(matched.cases.filter((cs) => isGate(cs) || selectedCases.has(cs.id)).map((cs) => cs.id)));
-      setLastClicked(null);
-    }
-  };
 
   const changePreset = (next: string) => {
     setPreset(next);
@@ -362,7 +344,7 @@ export default function LlmAdmission() {
   };
 
   const submit = async () => {
-    if (!suite || submittingRef.current || !acceptsModel) return;
+    if (!suite || submittingRef.current || !validModel) return;
     if (batch && !runnableNonGate) return;
     submittingRef.current = true;
     setSubmitting(true);
@@ -384,7 +366,6 @@ export default function LlmAdmission() {
           return !isGate(cs) && mode ? [[cs.id, mode] as const] : [];
         })) : {},
         source_run_id: batch?.run.id,
-        confirm_model_alias: requiresAlias && model.trim() === confirmedAlias,
         channel: batch?.run.channel,
         case_ids: selectedIDs,
         task_note: taskNote.trim(),
@@ -461,24 +442,20 @@ export default function LlmAdmission() {
                     label="模型名称"
                     list="known-models"
                     value={model}
-                    onValueChange={changeModel}
-                    description={knownModels.length ? "下拉选择历史测试模型，按测试次数降序；也可直接输入" : "可直接输入模型名称"}
+                    onValueChange={setModel}
+                    description={knownModels.length ? "可直接输入或选择历史模型，名称会原样发送" : "填写供应商提供的模型名称，名称会原样发送"}
+                    isInvalid={modelTooLong}
+                    errorMessage="模型名称不能超过 64 个字符"
                     isRequired
                   />
-                  {requiresAlias && !normalizedModel.startsWith("kimi-k3.1-pro") && <Checkbox size="sm" className="mt-1" isSelected={model.trim() === confirmedAlias}
-                    onValueChange={(checked) => setConfirmedAlias(checked ? model.trim() : "")}>确认此名称是 K3 供应商路由别名</Checkbox>}
-                  {!!model.trim() && !historicMatch && ((suite.id.startsWith("k3.1-pro-v") && !acceptsModel) ||
-                    (isK3Standard(suite.id) && normalizedModel.startsWith("kimi-k3.1-pro"))) &&
-                    <p className="mt-1 text-xs text-warning">模型与标准不匹配，请核对模型名称或更换标准。</p>}
                   <datalist id="known-models">
                     {knownModels.map((item) => <option key={item.name} value={item.name}>{`${item.name}（${item.count} 次）`}</option>)}
                   </datalist>
                 </div>
-                <Select label="测试标准" description={legacyRetest ? "复测沿用原任务标准" : batch && model === batch.run.model && suite.id === batch.run.suite ? "历史复测沿用原任务标准，可手动更换" : undefined} isDisabled={legacyRetest} selectedKeys={[suite.id]} onChange={(e) => {
+                <Select label="测试标准" description={legacyRetest ? "复测沿用原任务标准" : "所选标准决定测试用例与判据"} isDisabled={legacyRetest} selectedKeys={[suite.id]} onChange={(e) => {
                   const next = standardChoices.find((s) => s.id === e.target.value);
                   if (!next) return;
                   setSuiteId(next.id);
-                  setModel(next.default_model);
                   setPreset("");
                   if (batch) {
                     setSelectedCases(new Set(next.cases.filter((cs) => isGate(cs) || !cs.default_skip).map((cs) => cs.id)));
@@ -615,7 +592,7 @@ export default function LlmAdmission() {
               <div className="flex justify-between gap-3"><span className="text-default-400">用例</span><span className="tabular-nums">{batch ? batchScope.length : selectedCases.size} 项</span></div>
             </div>
             <p className="text-xs text-default-400">提交后自动排队；暂停任务不会阻塞队列。</p>
-            <Button color="primary" isLoading={submitting} isDisabled={!baseURL || !apiKey || !model || !acceptsModel || (batch ? !runnableNonGate : selectedCases.size === 0)} onPress={submit}>{batch ? "提交复测" : "开始测试"}</Button>
+            <Button color="primary" isLoading={submitting} isDisabled={!baseURL || !apiKey || !validModel || (batch ? !runnableNonGate : selectedCases.size === 0)} onPress={submit}>{batch ? "提交复测" : "开始测试"}</Button>
             {reportStats.active > 0 && <p className="text-xs text-warning">当前有 {reportStats.active} 个活跃任务，新任务会排队。</p>}
           </div>
         </div>

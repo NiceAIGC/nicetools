@@ -185,9 +185,6 @@ func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Ta
 			return Run{}, service.Problem(409, "原任务结束后才能复测")
 		}
 	}
-	if !standardAcceptsModel(s.ID, target.Model, source) {
-		return Run{}, service.Problem(400, "模型与所选准入标准不兼容，请核对标准")
-	}
 	if (caseIDs != nil || source.ID != "") && len(caseIDs) == 0 {
 		return Run{}, service.Problem(400, "至少选择一个用例")
 	}
