@@ -594,7 +594,7 @@ export default function LlmAdmission() {
                                     <SelectItem key="exempt">豁免</SelectItem>
                                   </Select>
                                 </div>}
-                              {checked && isWrittenCase(cs) && <p className="mt-1 text-xs text-default-600">书面回填项：不发送请求，运行时记录为跳过，不计入通过率。</p>}
+                              {checked && isWrittenCase(cs) && <p className="mt-1 text-xs text-default-600">书面回填项：不发送请求。报告记为未执行，仍保留在本次勾选范围内。</p>}
                             </div>
                           </div>
                         );
