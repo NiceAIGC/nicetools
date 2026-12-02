@@ -4,7 +4,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  Divider,
   Drawer,
   DrawerBody,
   DrawerContent,
@@ -69,6 +68,7 @@ export default function RunDetailDrawer({
   const [caseQuery, setCaseQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [onlyFailed, setOnlyFailed] = useState(false);
+  const [toolbarPanel, setToolbarPanel] = useState<"export" | "retest" | "info" | null>(null);
   const [exportDetail, setExportDetail] = useState<ExportDetail>("brief");
   const [exportType, setExportType] = useState<ExportType>("masked");
   const [exportFormat, setExportFormat] = useState<ExportFormat>("pdf");
@@ -100,6 +100,7 @@ export default function RunDetailDrawer({
     setExpanded(new Set());
     setCaseQuery("");
     setOnlyFailed(false);
+    setToolbarPanel(null);
     setPicked(new Set());
     setRechecking("");
     setComparisonCase("");
@@ -180,73 +181,103 @@ export default function RunDetailDrawer({
   }, [detail, caseQuery, onlyFailed]);
 
   const failed = detail?.cases.filter((row) => (row.score_status ?? row.status) === "failed").length ?? 0;
+  const summaryRun = detail?.run ?? run;
+  const quality = detail?.run.quality;
+  const terminal = !!detail && ["succeeded", "failed", "aborted"].includes(detail.run.status);
+  const pending = quality?.inconclusive ?? 0;
+  const other = quality ? quality.observation + quality.unexecuted + quality.exempt : undefined;
+  const togglePanel = (panel: "export" | "retest" | "info") => setToolbarPanel((current) => current === panel ? null : panel);
   return (
-    <Drawer isOpen={!!run} onOpenChange={(open) => { if (!open) onClose(); }} placement="right" size="5xl" scrollBehavior="inside" classNames={{ base: "w-full sm:max-w-6xl", body: "gap-4" }}>
+    <Drawer isOpen={!!run} onOpenChange={(open) => { if (!open) onClose(); }} placement="right" size="5xl" hideCloseButton scrollBehavior="inside" classNames={{ base: "w-full sm:max-w-6xl", body: "gap-2 px-4 pt-3 sm:px-6" }}>
       <DrawerContent>
         {(close) => (
           <>
-            <DrawerHeader className="flex flex-col gap-2 border-b border-default-200 pb-3">
-              <div className="flex w-full flex-wrap items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs text-default-400">任务详情 · {detail?.run.model || "大模型准入"}</p>
-                  <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
-                    <span className="break-all font-mono text-lg font-semibold sm:text-xl">{detail ? hostOf(detail.run.base_url) : "任务详情"}</span>
-                    <span className="text-sm text-default-500">{detail?.run.model}</span>
-                    {detail && <Chip size="sm" variant="flat" color={statusColor[detail.run.status]} className="h-5 text-[10px]">{statusLabel[detail.run.status]}</Chip>}
-                    {detail?.run.assessed ? <Chip size="sm" variant="flat" color={detail.run.quality?.limitation ? "warning" : gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">{detail.run.quality?.a_plus_withheld ? "暂不授予 A+" : "评级 " + gradeOf(detail.run)} · {detail.run.passed}/{detail.run.quality?.scope_total ?? detail.run.total_cases} · {detail.run.pass_rate?.toFixed(1)}% · {detail.run.quality?.scope || "本次测试"}</Chip> : null}
-                  </div>
-                  {detail && (
-                    <p className="mt-1 text-xs text-default-400">
-                      任务 ID：<span className="select-all font-mono text-default-500">{detail.run.id}</span> · {displayTime(detail.run.created_at)} · {detail.run.done_cases}/{detail.run.total_cases} 项
-                    </p>
-                  )}
-                  {detail && <p className="mt-1 break-words text-xs text-default-500">测试标准 {standardDisplayName(detail.run.suite, detail.run.suite_name)}</p>}
-                  {detail?.run.source_run_id && <p className="mt-1 text-xs text-default-600">原任务 {detail.run.source_run_id} · 结果仅适用于本次复测范围</p>}
-                  {detail?.run.quality && (
-                    <div className="mt-1 space-y-0.5 text-xs">
-                      <p>勾选 {detail.run.quality.selection.total} · 自动闸门 {detail.run.quality.gates.total} · 实际执行 {detail.run.quality.selection.executed + detail.run.quality.gates.executed}（含闸门 {detail.run.quality.gates.executed}） · 已判定 {detail.run.assessed ?? 0}/{detail.run.quality.scope_total}</p>
-                      <p>勾选结果 · 通过 {detail.run.quality.selection.passed} · 失败 {detail.run.quality.selection.failed} · 待核实 {detail.run.quality.selection.inconclusive} · 仅诊断 {detail.run.quality.selection.observation} · 未执行 {detail.run.quality.selection.unexecuted} · 豁免 {detail.run.quality.selection.exempt}</p>
-                      {detail.run.quality.limitation && <p className="text-warning">{detail.run.quality.limitation}</p>}
-                      {!!detail.run.quality.critical_failures?.length && <p className="text-danger">必过项失败 · {detail.run.quality.critical_failures.join("、")}</p>}
-                      {!!detail.run.quality.performance_failures?.length && <p className="text-danger">性能不达标 · {detail.run.quality.performance_failures.join("、")}</p>}
-                      {!!detail.run.quality.benchmark_request_failures?.length && <p className="text-danger">性能校准请求失败 · {detail.run.quality.benchmark_request_failures.join("、")}</p>}
-                      {!!detail.run.quality.cache_failures?.length && <p className="text-danger">缓存判据未通过 · {detail.run.quality.cache_failures.join("、")}</p>}
-                      {!!detail.run.quality.low_cache_observations?.length && <p className="text-warning">性能档缓存命中偏低（观察） · {detail.run.quality.low_cache_observations.join("、")}</p>}
-                      {detail.run.quality.historical_review && <p className="text-default-500">历史只读复核 · 原评级 {detail.run.quality.original_grade}，依据留档证据重算评分</p>}
-                    </div>
-                  )}
-                  {detail?.run.task_note && <p className="mt-1 text-xs text-warning">任务备注：{detail.run.task_note}</p>}
+            <DrawerHeader className="flex flex-col gap-3 border-b border-default-200 px-4 py-3 sm:px-6">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="break-all text-base font-semibold sm:text-lg">{summaryRun ? hostOf(summaryRun.base_url) : "任务详情"}</h2>
+                  {summaryRun && <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="break-all font-mono text-xs text-default-600">{summaryRun.model}</span>
+                    <Chip size="sm" variant="flat" color={statusColor[summaryRun.status]} className="h-5 text-xs">{statusLabel[summaryRun.status]}</Chip>
+                  </div>}
                 </div>
-                <Button size="sm" variant="light" onPress={close}>关闭</Button>
+                <Button size="sm" variant="light" className="shrink-0" onPress={close}>关闭</Button>
               </div>
-              {detail && (
-                <div className="flex w-full flex-wrap items-center gap-2">
-                  {detail.run.status === "running" && <Button size="sm" variant="flat" color="warning" onPress={() => act(pauseRun, detail.run.id, "已请求暂停")}>暂停</Button>}
-                  {["paused", "aborted"].includes(detail.run.status) && <Button size="sm" color="primary" variant="flat" onPress={() => act(resumeRun, detail.run.id, "已继续")}>继续跑</Button>}
-                  {["queued", "running", "pausing", "paused"].includes(detail.run.status) && (
-                    <Button size="sm" variant="flat" color="danger" onPress={() => act(abortRun, detail.run.id, detail.run.status === "queued" ? "已取消排队" : "已终止")}>
-                      {detail.run.status === "queued" ? "取消排队" : "终止"}
-                    </Button>
-                  )}
-                  {detail.run.status === "failed" && (
-                    <>
-                      <Button size="sm" variant="flat" onPress={() => exportFailedEvidence(detail.run.id, "md")}>未通过 MD</Button>
-                      <Button size="sm" variant="flat" onPress={() => exportFailedEvidence(detail.run.id, "txt")}>未通过 TXT</Button>
-                    </>
-                  )}
-                  {detail.run.stop_reason && <span className="text-xs text-default-400">{detail.run.stop_reason}</span>}
+              {detail && <>
+                <div className="grid grid-cols-4 gap-y-2 text-sm sm:grid-cols-[minmax(11rem,1.4fr)_repeat(4,minmax(0,1fr))] sm:divide-x sm:divide-default-200">
+                  <div className="col-span-4 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 sm:col-span-1 sm:pr-3">
+                    <Chip size="sm" variant="flat" color={quality?.limitation ? "warning" : gradeColor(gradeOf(detail.run))}>
+                      {quality?.a_plus_withheld ? "暂不授予 A+" : detail.run.assessed ? "评级 " + gradeOf(detail.run) : "暂无评级"}
+                    </Chip>
+                    {detail.run.assessed ? <span className="font-medium tabular-nums">达标率 {detail.run.pass_rate?.toFixed(1)}%</span> : null}
+                    {quality?.scope && <span className="text-xs text-default-600">{quality.scope}</span>}
+                  </div>
+                  <dl className="contents">
+                    <div className="sm:pl-4"><dt className="text-xs text-default-600">通过</dt><dd className="font-semibold tabular-nums text-success-700">{detail.run.passed ?? "—"}</dd></div>
+                    <div className="sm:pl-4"><dt className="text-xs text-default-600">失败</dt><dd className="font-semibold tabular-nums text-danger-700">{detail.run.failed ?? "—"}</dd></div>
+                    <div className="sm:pl-4"><dt className="text-xs text-default-600">待核实</dt><dd className="font-semibold tabular-nums">{quality ? pending : "—"}</dd></div>
+                    <div className="sm:pl-4"><dt className="text-xs text-default-600">其他</dt><dd className="font-semibold tabular-nums">{other ?? "—"}</dd></div>
+                  </dl>
                 </div>
-              )}
+                {!terminal || detail.run.status === "aborted" ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {detail.run.status === "running" && <Button size="sm" variant="flat" color="warning" onPress={() => act(pauseRun, detail.run.id, "已请求暂停")}>暂停</Button>}
+                    {["paused", "aborted"].includes(detail.run.status) && <Button size="sm" color="primary" variant="flat" onPress={() => act(resumeRun, detail.run.id, "已继续")}>继续跑</Button>}
+                    {["queued", "running", "pausing", "paused"].includes(detail.run.status) && (
+                      <Button size="sm" variant="flat" color="danger" onPress={() => act(abortRun, detail.run.id, detail.run.status === "queued" ? "已取消排队" : "已终止")}>
+                        {detail.run.status === "queued" ? "取消排队" : "终止"}
+                      </Button>
+                    )}
+                    {!terminal && <span className="text-xs tabular-nums text-default-600">进度 {detail.run.done_cases}/{detail.run.total_cases} 项</span>}
+                  </div>
+                ) : null}
+              </>}
             </DrawerHeader>
             <DrawerBody>
               {loading && !detail && <div className="flex items-center gap-2 py-8 text-sm text-default-500"><Spinner size="sm" /> 正在加载任务详情…</div>}
               {error && <p className="rounded-medium bg-danger/10 p-3 text-sm text-danger">{error}</p>}
               {detail && (
                 <>
-                  <div className="flex justify-end">
-                    <details className="w-full rounded-medium border border-default-200 px-3 py-2 sm:w-auto">
-                      <summary className="cursor-pointer text-sm font-medium text-primary">导出报告</summary>
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-[110px_100px_90px_90px_auto]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input size="sm" className="w-full sm:min-w-44 sm:flex-1" aria-label="筛选用例" placeholder="筛选用例（ID、名称或说明）" value={caseQuery} onValueChange={setCaseQuery} isClearable />
+                    <Button size="sm" variant={onlyFailed ? "solid" : "flat"} color={onlyFailed ? "danger" : "default"} aria-pressed={onlyFailed} onPress={() => setOnlyFailed((v) => !v)}>
+                      仅看失败{failed ? ` ${failed}` : ""}
+                    </Button>
+                    {terminal && <Button size="sm" variant="light" aria-expanded={toolbarPanel === "retest"} onPress={() => togglePanel("retest")}>
+                      批量复测{picked.size ? `（${picked.size}）` : ""}
+                    </Button>}
+                    <Button size="sm" variant="light" aria-expanded={toolbarPanel === "export"} onPress={() => togglePanel("export")}>导出报告</Button>
+                    <Button size="sm" variant="light" aria-expanded={toolbarPanel === "info"} onPress={() => togglePanel("info")}>任务信息</Button>
+                  </div>
+                  {toolbarPanel === "info" && (
+                    <div className="space-y-1 rounded-medium border border-default-200 px-3 py-2 text-xs leading-relaxed text-default-600">
+                      <p>任务 ID <span className="select-all font-mono">{detail.run.id}</span> · {displayTime(detail.run.created_at)}</p>
+                      <p>测试标准 {standardDisplayName(detail.run.suite, detail.run.suite_name)}{detail.run.source_run_id && ` · 原任务 ${detail.run.source_run_id}`}</p>
+                      {detail.run.task_note && <p>任务备注 {detail.run.task_note}</p>}
+                      {detail.run.stop_reason && <p>结束原因 {detail.run.stop_reason}</p>}
+                      {quality && <>
+                        <p>勾选 {quality.selection.total} · 自动闸门 {quality.gates.total} · 实际执行 {quality.selection.executed + quality.gates.executed} · 已判定 {detail.run.assessed ?? 0}/{quality.scope_total}</p>
+                        <p>其他状态 · 仅诊断 {quality.observation} · 未执行 {quality.unexecuted} · 豁免 {quality.exempt}</p>
+                        {quality.limitation && <p className="text-warning-700">{quality.limitation}</p>}
+                        {!!quality.critical_failures?.length && <p className="text-danger-700">必过项失败 {quality.critical_failures.length} 项</p>}
+                        {!!quality.performance_failures?.length && <p className="text-danger-700">性能不达标 {quality.performance_failures.length} 项</p>}
+                        {!!quality.benchmark_request_failures?.length && <p className="text-danger-700">性能校准请求失败 {quality.benchmark_request_failures.length} 项</p>}
+                        {!!quality.cache_failures?.length && <p className="text-danger-700">缓存未达标 {quality.cache_failures.length} 项</p>}
+                        {!!quality.low_cache_observations?.length && <p>性能档缓存命中偏低 {quality.low_cache_observations.length} 项</p>}
+                        {quality.historical_review && <p>历史只读复核 · 原评级 {quality.original_grade}</p>}
+                      </>}
+                    </div>
+                  )}
+                  {toolbarPanel === "retest" && terminal && (
+                    <div className="flex flex-wrap gap-2 rounded-medium border border-default-200 px-3 py-2">
+                      <Button size="sm" color="primary" variant="flat" isDisabled={!failed} onPress={() => draftRetest("failed")}>复测失败项{failed ? `（${failed}）` : ""}</Button>
+                      <Button size="sm" variant="flat" isDisabled={!picked.size} onPress={() => draftRetest("selected")}>复测选中项{picked.size ? `（${picked.size}）` : ""}</Button>
+                      <Button size="sm" variant="flat" onPress={() => draftRetest("complete")}>完整复测</Button>
+                    </div>
+                  )}
+                  {toolbarPanel === "export" && (
+                    <div className="rounded-medium border border-default-200 px-3 py-2">
+                      <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[110px_100px_90px_90px_auto]">
                         <Select aria-label="内容" size="sm" selectedKeys={[exportDetail]} onChange={(e) => setExportDetail(e.target.value as ExportDetail)}>
                           <SelectItem key="brief">精简版</SelectItem>
                           <SelectItem key="full">详细版</SelectItem>
@@ -266,9 +297,7 @@ export default function RunDetailDrawer({
                         </Select>
                         <Button size="sm" color="primary" variant="flat" onPress={() => exportRun(detail.run.id, exportType, exportFormat, exportDetail, undefined, undefined, watermark)}>导出</Button>
                       </div>
-                    </details>
-                  </div>
-                  <details className="rounded-medium border border-default-200 px-3 py-2">
+                    <details className="mt-2 border-t border-default-100 pt-2">
                     <summary className="cursor-pointer text-sm font-medium text-primary">按细则选择历史结果导出</summary>
                     <p className="mt-2 text-xs text-default-500">勾选要导出的用例，并选择每项使用的结果版本。</p>
                     <div className="mt-2 flex items-center justify-between gap-2">
@@ -340,61 +369,65 @@ export default function RunDetailDrawer({
                       </Button>
                     </div>
                   </details>
-                  <Divider />
-                  {["succeeded", "failed", "aborted"].includes(detail.run.status) && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button size="sm" color="primary" variant="flat" isDisabled={!failed} onPress={() => draftRetest("failed")}>复测失败项{failed ? `（${failed}）` : ""}</Button>
-                      <Button size="sm" variant="flat" isDisabled={!picked.size} onPress={() => draftRetest("selected")}>复测选中项{picked.size ? `（${picked.size}）` : ""}</Button>
-                      <Button size="sm" variant="flat" onPress={() => draftRetest("complete")}>完整复测</Button>
+                      {detail.run.status === "failed" && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-default-100 pt-2">
+                          <Button size="sm" variant="light" onPress={() => exportFailedEvidence(detail.run.id, "md")}>未通过 MD</Button>
+                          <Button size="sm" variant="light" onPress={() => exportFailedEvidence(detail.run.id, "txt")}>未通过 TXT</Button>
+                        </div>
+                      )}
                     </div>
                   )}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Input size="sm" className="min-w-[220px] flex-1" label="筛选用例" placeholder="ID / 名称 / 说明" value={caseQuery} onValueChange={setCaseQuery} isClearable />
-                    <Button size="sm" variant={onlyFailed ? "solid" : "flat"} color={onlyFailed ? "danger" : "default"} onPress={() => setOnlyFailed((v) => !v)}>
-                      仅看失败 {failed}/{detail.cases.length}
-                    </Button>
-                  </div>
-                  <div className="flex flex-col gap-1">
+                  <div className="overflow-hidden rounded-medium border border-default-200" aria-label="测试用例">
                     {cases.length === 0 && <p className="py-8 text-center text-sm text-default-400">没有匹配的用例</p>}
                     {cases.map((row) => {
                       const assessment = row.status === "skipped" ? diagnosticAssessment(row.metrics) : undefined;
                       const hasFormatWarning = row.status === "passed" && Boolean(row.defects) && row.defects !== "[]";
                       const preserveReport = row.case_id === "M-30" && preserveVideoReport;
                       const latestRecheck = attemptsByCase.get(row.case_id)?.filter((attempt) => attempt.attempt_no > 0).slice(-1)[0];
-                      return <div key={row.case_id} className="rounded-medium border border-default-100">
-                        <div
-                          className="grid cursor-pointer grid-cols-[68px_76px_minmax(0,1fr)_auto] items-center gap-2 px-2 py-2 text-sm hover:bg-default-50 max-sm:grid-cols-[68px_minmax(0,1fr)_auto]"
-                          onClick={() => setExpanded((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(row.case_id)) next.delete(row.case_id);
-                            else next.add(row.case_id);
-                            return next;
-                          })}
-                        >
-                          <Chip size="sm" variant="flat" color={caseColor[row.result_status ?? row.status] ?? caseColor[row.status]} className="h-5 justify-center text-[10px]">{row.result_status && (["succeeded", "failed", "aborted"].includes(detail.run.status) || !["pending", "running"].includes(row.status)) ? ({unexecuted: "未执行", observation: "仅诊断", inconclusive: "待核实", exempt: "豁免", passed: "通过", failed: "失败"}[row.result_status]) : (assessment ?? caseLabel[row.status])}</Chip>
-                          <span className="font-mono text-xs text-default-400">{row.case_id}{row.automatic_gate ? " · 闸门" : ""}</span>
-                          <div className="flex min-w-0 items-center gap-2">
-                            {["succeeded", "failed", "aborted"].includes(detail.run.status) && row.level !== "gate" && row.group !== "gate" &&
-                              <span onClick={(event) => event.stopPropagation()}>
-                                <Checkbox size="sm" aria-label={`选择复测 ${row.case_id}`} isSelected={picked.has(row.case_id)} onValueChange={(on) => setPicked((prev) => {
-                                  const next = new Set(prev);
-                                  if (on) next.add(row.case_id); else next.delete(row.case_id);
-                                  return next;
-                                })} />
-                              </span>}
-                            <span className="truncate">{row.name}</span>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <Chip size="sm" variant="bordered" color={row.level === "P0" ? "danger" : "default"} className="h-5 text-[10px]">{levelNote[row.level] ?? row.level}</Chip>
-                            {hasFormatWarning && <Chip size="sm" variant="flat" color="warning" className="h-5 text-[10px]">格式警告</Chip>}
-                            {row.duration_ms > 0 && <span className="text-xs text-default-300">{Math.round(row.duration_ms / 1000)}s</span>}
-                            <span className="text-xs text-default-400">{expanded.has(row.case_id) ? "▲" : "▼"}</span>
-                          </div>
-                          {row.summary && <p className={`col-span-full text-xs text-default-400 ${expanded.has(row.case_id) ? "break-words" : "truncate"}`}>{row.summary}</p>}
+                      const isExpanded = expanded.has(row.case_id);
+                      const isPickable = terminal && row.level !== "gate" && row.group !== "gate";
+                      const resultLabel = row.result_status && (terminal || !["pending", "running"].includes(row.status))
+                        ? {unexecuted: "未执行", observation: "仅诊断", inconclusive: "待核实", exempt: "豁免", passed: "通过", failed: "失败"}[row.result_status]
+                        : (assessment ?? caseLabel[row.status]);
+                      const level = levelNote[row.level] ?? row.level;
+                      return <div key={row.case_id} className="border-b border-default-200 last:border-0">
+                        <div className={`flex min-w-0 items-center gap-1 pl-2 ${isExpanded ? "bg-default-50" : "hover:bg-default-50"}`}>
+                          {terminal && <div className="grid w-7 shrink-0 place-items-center">
+                            {isPickable && <Checkbox size="sm" aria-label={`选择复测 ${row.case_id}`} isSelected={picked.has(row.case_id)} onValueChange={(on) => setPicked((prev) => {
+                              const next = new Set(prev);
+                              if (on) next.add(row.case_id); else next.delete(row.case_id);
+                              return next;
+                            })} />}
+                          </div>}
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-controls={isExpanded ? `case-detail-${row.case_id}` : undefined}
+                            className="grid min-h-10 min-w-0 flex-1 grid-cols-[3.25rem_3.25rem_minmax(0,1fr)_1rem] items-center gap-x-2 px-1 py-1.5 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary sm:grid-cols-[3.75rem_4.25rem_minmax(0,1fr)_6.5rem_3rem_1rem] sm:gap-x-3 sm:pr-3"
+                            onClick={() => setExpanded((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(row.case_id)) next.delete(row.case_id); else next.add(row.case_id);
+                              return next;
+                            })}
+                          >
+                            <Chip size="sm" variant="flat" color={caseColor[row.result_status ?? row.status] ?? caseColor[row.status]} className="h-5 max-w-full text-[11px]">{resultLabel}</Chip>
+                            <span className="whitespace-nowrap font-mono text-[11px] text-default-600 sm:text-xs">{row.case_id}</span>
+                            <span title={row.name} className="min-w-0 truncate font-medium">{row.name}</span>
+                            <span className="hidden truncate text-xs text-default-600 sm:block">
+                              {level}{hasFormatWarning && <span className="ml-1 text-warning-700">格式警告</span>}
+                            </span>
+                            <span className="hidden text-right text-xs tabular-nums text-default-500 sm:block">{row.duration_ms > 0 ? `${Math.round(row.duration_ms / 1000)}s` : "—"}</span>
+                            <span aria-hidden="true" className={`mx-auto block size-1.5 rotate-45 border-b border-r border-default-500 ${isExpanded ? "rotate-[225deg]" : ""}`} />
+                          </button>
                         </div>
-                        {expanded.has(row.case_id) && (
-                          <>
-                            {["succeeded", "failed", "aborted"].includes(detail.run.status) && (
+                        {isExpanded && (
+                          <div id={`case-detail-${row.case_id}`} className="border-t border-default-100">
+                            <div className="space-y-1 px-3 py-2 text-xs text-default-600">
+                              <p className="break-words text-sm font-medium text-foreground sm:sr-only">{row.name}</p>
+                              <p className="sm:hidden">{level}{row.duration_ms > 0 && ` · ${Math.round(row.duration_ms / 1000)}s`}{hasFormatWarning && " · 格式警告"}</p>
+                              {row.summary && <p className="break-words leading-relaxed">{row.summary}</p>}
+                            </div>
+                            {terminal && (
                               <div className="flex flex-wrap items-center gap-3 border-t border-default-100 px-2 py-2">
                                 <label className="flex items-center gap-1 text-xs text-default-500">
                                   <input type="checkbox" checked={includeGates} onChange={(e) => setIncludeGates(e.target.checked)} />
@@ -421,7 +454,7 @@ export default function RunDetailDrawer({
                             {latestRecheck && <p className="px-2 py-1 text-xs text-default-600">复测 #{latestRecheck.attempt_no} · {latestRecheck.score_grade ? latestRecheck.score_grade + " · 单项复测 · " : ""}{latestRecheck.summary}</p>}
                             {canCompare && <OfficialComparison key={`${detail.run.id}:${row.case_id}`} runID={detail.run.id} caseID={row.case_id} open={comparisonCase === row.case_id} />}
                             <EvidenceDetail runId={detail.run.id} row={row} />
-                          </>
+                          </div>
                         )}
                       </div>;
                     })}
