@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   addToast,
   Button,
@@ -36,7 +36,6 @@ import { useAuth } from "../../../auth/AuthContext";
 import OfficialComparison from "../OfficialComparison";
 import EvidenceDetail from "../EvidenceDetail";
 import {
-  caseColor,
   caseLabel,
   displayTime,
   gradeColor,
@@ -79,6 +78,10 @@ export default function RunDetailDrawer({
   const [attemptBundles, setAttemptBundles] = useState<CaseAttemptBundle[]>([]);
   const [sourceMap, setSourceMap] = useState<Record<string, string>>({});
   const [excludedFromExport, setExcludedFromExport] = useState<Set<string>>(new Set());
+  // 用例列表独立滚动；运行中自动跟随当前用例，用户手动滚动后停止跟随，重新打开任务时恢复。
+  const listRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
   const exportRows = detail?.cases ?? [];
   const exportCaseIds = exportRows.filter((row) => !excludedFromExport.has(row.case_id)).map((row) => row.case_id);
   const attemptsByCase = new Map(attemptBundles.map((bundle) => [bundle.case_id, bundle.attempts ?? []]));
@@ -107,6 +110,8 @@ export default function RunDetailDrawer({
     setAttemptBundles([]);
     setSourceMap({});
     setExcludedFromExport(new Set());
+    followRef.current = true;
+    programmaticScrollRef.current = false;
     if (!run) {
       setDetail(null);
       return;
@@ -180,6 +185,36 @@ export default function RunDetailDrawer({
     });
   }, [detail, caseQuery, onlyFailed]);
 
+  // 运行中把当前用例滚入可见区域；用户手动滚动列表后不再跟随。
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !followRef.current) return;
+    const current = cases.find((row) => row.status === "running");
+    if (!current) return;
+    const frame = requestAnimationFrame(() => {
+      const row = list.querySelector<HTMLElement>(`[data-case-id="${CSS.escape(current.case_id)}"]`);
+      if (!row) return;
+      const box = list.getBoundingClientRect();
+      const rect = row.getBoundingClientRect();
+      const margin = 8;
+      const inner = list.clientHeight - margin * 2;
+      const visible = rect.height > inner
+        ? rect.top >= box.top + margin && rect.top < box.bottom - margin
+        : rect.top >= box.top + margin && rect.bottom <= box.bottom - margin;
+      if (visible) return;
+      const offset = rect.height > inner ? margin : Math.max(margin, Math.round((inner - rect.height) * 0.3));
+      programmaticScrollRef.current = true;
+      list.scrollTop = list.scrollTop + (rect.top - box.top) - offset;
+      requestAnimationFrame(() => requestAnimationFrame(() => { programmaticScrollRef.current = false; }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cases]);
+
+  const onListScroll = () => {
+    if (programmaticScrollRef.current) return;
+    followRef.current = false;
+  };
+
   const failed = detail?.cases.filter((row) => (row.score_status ?? row.status) === "failed").length ?? 0;
   const summaryRun = detail?.run ?? run;
   const quality = detail?.run.quality;
@@ -188,7 +223,7 @@ export default function RunDetailDrawer({
   const other = quality ? quality.observation + quality.unexecuted + quality.exempt : undefined;
   const togglePanel = (panel: "export" | "retest" | "info") => setToolbarPanel((current) => current === panel ? null : panel);
   return (
-    <Drawer isOpen={!!run} onOpenChange={(open) => { if (!open) onClose(); }} placement="right" size="5xl" hideCloseButton scrollBehavior="inside" classNames={{ base: "w-full sm:max-w-6xl", body: "gap-2 px-4 pt-3 sm:px-6" }}>
+    <Drawer isOpen={!!run} onOpenChange={(open) => { if (!open) onClose(); }} placement="right" size="5xl" hideCloseButton scrollBehavior="inside" classNames={{ base: "w-full sm:max-w-6xl", body: "gap-2 px-4 pb-3 pt-3 sm:px-6" }}>
       <DrawerContent>
         {(close) => (
           <>
@@ -238,7 +273,7 @@ export default function RunDetailDrawer({
               {error && <p className="rounded-medium bg-danger/10 p-3 text-sm text-danger">{error}</p>}
               {detail && (
                 <>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <Input size="sm" className="w-full sm:min-w-44 sm:flex-1" aria-label="筛选用例" placeholder="筛选用例（ID、名称或说明）" value={caseQuery} onValueChange={setCaseQuery} isClearable />
                     <Button size="sm" variant={onlyFailed ? "solid" : "flat"} color={onlyFailed ? "danger" : "default"} aria-pressed={onlyFailed} onPress={() => setOnlyFailed((v) => !v)}>
                       仅看失败{failed ? ` ${failed}` : ""}
@@ -250,7 +285,7 @@ export default function RunDetailDrawer({
                     <Button size="sm" variant="light" aria-expanded={toolbarPanel === "info"} onPress={() => togglePanel("info")}>任务信息</Button>
                   </div>
                   {toolbarPanel === "info" && (
-                    <div className="space-y-1 rounded-medium border border-default-200 px-3 py-2 text-xs leading-relaxed text-default-600">
+                    <div className="shrink-0 space-y-1 rounded-medium border border-default-200 px-3 py-2 text-xs leading-relaxed text-default-600">
                       <p>任务 ID <span className="select-all font-mono">{detail.run.id}</span> · {displayTime(detail.run.created_at)}</p>
                       <p>测试标准 {standardDisplayName(detail.run.suite, detail.run.suite_name)}{detail.run.source_run_id && ` · 原任务 ${detail.run.source_run_id}`}</p>
                       {detail.run.task_note && <p>任务备注 {detail.run.task_note}</p>}
@@ -269,14 +304,14 @@ export default function RunDetailDrawer({
                     </div>
                   )}
                   {toolbarPanel === "retest" && terminal && (
-                    <div className="flex flex-wrap gap-2 rounded-medium border border-default-200 px-3 py-2">
+                    <div className="flex shrink-0 flex-wrap gap-2 rounded-medium border border-default-200 px-3 py-2">
                       <Button size="sm" color="primary" variant="flat" isDisabled={!failed} onPress={() => draftRetest("failed")}>复测失败项{failed ? `（${failed}）` : ""}</Button>
                       <Button size="sm" variant="flat" isDisabled={!picked.size} onPress={() => draftRetest("selected")}>复测选中项{picked.size ? `（${picked.size}）` : ""}</Button>
                       <Button size="sm" variant="flat" onPress={() => draftRetest("complete")}>完整复测</Button>
                     </div>
                   )}
                   {toolbarPanel === "export" && (
-                    <div className="rounded-medium border border-default-200 px-3 py-2">
+                    <div className="shrink-0 rounded-medium border border-default-200 px-3 py-2">
                       <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[110px_100px_90px_90px_auto]">
                         <Select aria-label="内容" size="sm" selectedKeys={[exportDetail]} onChange={(e) => setExportDetail(e.target.value as ExportDetail)}>
                           <SelectItem key="brief">精简版</SelectItem>
@@ -377,7 +412,7 @@ export default function RunDetailDrawer({
                       )}
                     </div>
                   )}
-                  <div className="overflow-hidden rounded-medium border border-default-200" aria-label="测试用例">
+                  <div ref={listRef} onScroll={onListScroll} className="min-h-[10rem] flex-1 overflow-y-auto rounded-medium border border-default-200" aria-label="测试用例">
                     {cases.length === 0 && <p className="py-8 text-center text-sm text-default-400">没有匹配的用例</p>}
                     {cases.map((row) => {
                       const assessment = row.status === "skipped" ? diagnosticAssessment(row.metrics) : undefined;
@@ -390,8 +425,10 @@ export default function RunDetailDrawer({
                         ? {unexecuted: "未执行", observation: "仅诊断", inconclusive: "待核实", exempt: "豁免", passed: "通过", failed: "失败"}[row.result_status]
                         : (assessment ?? caseLabel[row.status]);
                       const level = levelNote[row.level] ?? row.level;
-                      return <div key={row.case_id} className="border-b border-default-200 last:border-0">
-                        <div className={`flex min-w-0 items-center gap-1 pl-2 ${isExpanded ? "bg-default-50" : "hover:bg-default-50"}`}>
+                      const isCurrent = row.status === "running";
+                      const tone = row.result_status ?? (assessment === "证据不足" ? "inconclusive" : assessment === "仅诊断" ? "observation" : row.status);
+                      return <div key={row.case_id} data-case-id={row.case_id} className="border-b border-default-200 last:border-0">
+                        <div className={`flex min-w-0 items-center gap-1 ${isCurrent ? "border-l-2 border-l-primary pl-[6px]" : "pl-2"} ${isExpanded ? "bg-default-50" : isCurrent ? "bg-primary-50/40" : "hover:bg-default-50"}`}>
                           {terminal && <div className="grid w-7 shrink-0 place-items-center">
                             {isPickable && <Checkbox size="sm" aria-label={`选择复测 ${row.case_id}`} isSelected={picked.has(row.case_id)} onValueChange={(on) => setPicked((prev) => {
                               const next = new Set(prev);
@@ -403,14 +440,14 @@ export default function RunDetailDrawer({
                             type="button"
                             aria-expanded={isExpanded}
                             aria-controls={isExpanded ? `case-detail-${row.case_id}` : undefined}
-                            className="grid min-h-10 min-w-0 flex-1 grid-cols-[3.25rem_3.25rem_minmax(0,1fr)_1rem] items-center gap-x-2 px-1 py-1.5 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary sm:grid-cols-[3.75rem_4.25rem_minmax(0,1fr)_6.5rem_3rem_1rem] sm:gap-x-3 sm:pr-3"
+                            className="grid min-h-10 min-w-0 flex-1 grid-cols-[3.5rem_3.25rem_minmax(0,1fr)_1rem] items-center gap-x-2 px-1 py-1.5 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary sm:grid-cols-[3.75rem_4.25rem_minmax(0,1fr)_6.5rem_3rem_1rem] sm:gap-x-3 sm:pr-3"
                             onClick={() => setExpanded((prev) => {
                               const next = new Set(prev);
                               if (next.has(row.case_id)) next.delete(row.case_id); else next.add(row.case_id);
                               return next;
                             })}
                           >
-                            <Chip size="sm" variant="flat" color={caseColor[row.result_status ?? row.status] ?? caseColor[row.status]} className="h-5 max-w-full text-[11px]">{resultLabel}</Chip>
+                            <StatusPill tone={tone}>{resultLabel}</StatusPill>
                             <span className="whitespace-nowrap font-mono text-[11px] text-default-600 sm:text-xs">{row.case_id}</span>
                             <span title={row.name} className="min-w-0 truncate font-medium">{row.name}</span>
                             <span className="hidden truncate text-xs text-default-600 sm:block">
@@ -478,4 +515,27 @@ function diagnosticAssessment(raw?: string) {
   } catch {
     return undefined;
   }
+}
+
+// 用例结果标签：小尺寸、低饱和底色，用色点区分状态。
+const resultTone: Record<string, { pill: string; dot: string }> = {
+  passed: { pill: "bg-success-50 text-success-700", dot: "bg-success-500" },
+  failed: { pill: "bg-danger-50 text-danger-700", dot: "bg-danger-500" },
+  inconclusive: { pill: "bg-warning-50 text-warning-700", dot: "bg-warning-500" },
+  observation: { pill: "bg-default-100 text-default-600", dot: "bg-default-400" },
+  unexecuted: { pill: "bg-default-100 text-default-500", dot: "bg-default-300" },
+  exempt: { pill: "bg-default-100 text-default-600", dot: "bg-default-400" },
+  running: { pill: "bg-primary-50 text-primary-700", dot: "bg-primary-500" },
+  pending: { pill: "bg-default-100 text-default-500", dot: "bg-default-300" },
+  skipped: { pill: "bg-default-100 text-default-600", dot: "bg-default-400" },
+};
+
+function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
+  const style = resultTone[tone] ?? resultTone.skipped;
+  return (
+    <span className={`inline-flex h-5 max-w-full items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 text-[11px] font-medium leading-none ${style.pill}`}>
+      <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${style.dot}${tone === "running" ? " animate-pulse" : ""}`} />
+      <span className="truncate">{children}</span>
+    </span>
+  );
 }
