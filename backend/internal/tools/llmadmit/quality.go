@@ -274,6 +274,12 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 				row.ReviewReason = reason
 			}
 		}
+		if row.Status == suite.StatusSkipped && k3.IsProSuite(run.Suite) &&
+			(row.CaseID == "M-B3" || row.CaseID == "M-B4") &&
+			strings.Contains(row.Summary, "前缀构造失败: 校准请求失败: HTTP ") {
+			status, reviewed = "inconclusive", true
+			row.ReviewReason = "前缀校准请求失败，未进入缓存测量阶段，无法判断命中率或存活时间"
+		}
 		if reviewed {
 			q.HistoricalReview = true
 			row.ScoreStatus = status

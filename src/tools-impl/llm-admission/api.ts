@@ -268,9 +268,14 @@ export type ComparisonSample = {
   finish?: string;
   json_valid?: boolean;
   expected_fields?: boolean;
+  probe_rejected?: boolean;
+  rejection_cause?: string;
   prompt?: number;
   completion?: number;
   total?: number;
+  cache_read?: number;
+  cache_write?: number;
+  stream_complete?: boolean;
 };
 
 export type OfficialComparisonResult = {
@@ -281,6 +286,7 @@ export type OfficialComparisonResult = {
   official: ComparisonSample;
   differences: string[];
   request_sha256: string;
+  protocol?: string;
 };
 
 export type ComparisonPlan = {
@@ -290,6 +296,7 @@ export type ComparisonPlan = {
   case_name: string;
   supplier_model: string;
   official_model?: string;
+  requests?: { id: string; label: string; protocol: string; stream: boolean; max_tokens: number; reason?: string }[];
   latest?: OfficialComparisonResult;
 };
 
@@ -299,5 +306,5 @@ const comparisonPath = (runID: string, caseID: string) =>
 export const getOfficialComparison = (runID: string, caseID: string) =>
   toolApi<ComparisonPlan>(ID, comparisonPath(runID, caseID));
 
-export const startOfficialComparison = (runID: string, caseID: string) =>
-  toolApi<OfficialComparisonResult>(ID, comparisonPath(runID, caseID), json("POST", { confirm: true }));
+export const startOfficialComparison = (runID: string, caseID: string, requestID: string) =>
+  toolApi<OfficialComparisonResult>(ID, comparisonPath(runID, caseID), json("POST", { confirm: true, request_id: requestID }));

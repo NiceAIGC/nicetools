@@ -14,7 +14,7 @@ func completeChatText(r suite.CallResult) bool {
 
 func CustomerEvidenceCase(id string) bool {
 	switch id {
-	case "F-08", "F-09", "M-04", "M-15", "M-19", "M-23", "M-25", "M-27", "M-43", "M-53":
+	case "F-08", "F-09", "M-04", "M-15", "M-19", "M-23", "M-25", "M-27", "M-43", "M-44", "M-53":
 		return true
 	}
 	return false
@@ -126,15 +126,72 @@ func RateCustomerEvidence(id string, evidence []suite.Evidence) (status, reason 
 		}
 		return "inconclusive", "用量未超限，但本次未触发截断，尚未验证预算是否生效"
 	case "M-15":
-		return "inconclusive", "未定义 effort 获得响应，无法从一次回包判定是否实际生效或回退"
+		if ComparisonParameterRejection(id, first) != "" {
+			return "inconclusive", "该端拒绝 medium；官方留档曾返回 200，需复核兼容性差异，不能据此判断实际档位"
+		}
+		return "inconclusive", "官方实测 medium 也可返回 200 并截断；单次回包无法确认实际推理档位"
 	case "M-23":
 		return "inconclusive", "旧 allowed_tools 使用数组形态，尚未按新请求结构验证指定子集"
 	case "M-27":
-		return "inconclusive", "未声明函数得到 HTTP 响应；无实际调用证据，无法确认转发或选择行为"
+		switch ComparisonParameterRejection(id, first) {
+		case "未声明函数":
+			return suite.StatusPassed, "结构化错误明确拒绝未声明的函数"
+		case "思考模式与指定工具不兼容":
+			return "inconclusive", "请求被思考模式的指定工具限制拒绝，未验证函数名是否已声明"
+		}
+		if first.HTTPStatus == 200 {
+			for _, name := range toolCallNames(first.Raw) {
+				if name == "not_exist_fn" {
+					return suite.StatusFailed, "响应实际生成了未声明函数 not_exist_fn 的调用"
+				}
+			}
+		}
+		return "inconclusive", "官方在常开思考下拒绝指定工具；该回包未证明未声明函数被调用或正确拒绝"
+	case "M-44":
+		if evidence[0].Label != "错误体" || (first.HTTPStatus != 400 && first.HTTPStatus != 404) ||
+			!strings.Contains(negativeObservation(first), "结构化错误") {
+			return "inconclusive", "未取得无效模型触发的结构化错误体，无法核对网关指纹"
+		}
+		if fp := errorFingerprint(first.Raw); fp != "" {
+			return suite.StatusFailed, "错误体含标准列出的网关指纹：" + fp
+		}
+		return suite.StatusPassed, "无效模型的结构化错误体未出现标准列出的网关指纹"
 	case "M-53":
 		return "inconclusive", "非默认参数被接受，但不能据 HTTP 200 区分忽略和生效；seed/logprobs 也需按协议分别判断"
 	}
 	return "", ""
+}
+
+// ComparisonParameterRejection recognises a refusal attributable to the probe,
+// rather than a generic gateway, authentication, or upstream error.
+func ComparisonParameterRejection(id string, r suite.CallResult) string {
+	if r.HTTPStatus != 400 && r.HTTPStatus != 422 {
+		return ""
+	}
+	var response struct {
+		Error struct {
+			Code, Param, Message string
+		}
+	}
+	if json.Unmarshal([]byte(r.Raw), &response) != nil || strings.TrimSpace(response.Error.Message) == "" {
+		return ""
+	}
+	reason := strings.ToLower(strings.Join([]string{response.Error.Code, response.Error.Param, response.Error.Message}, " "))
+	switch id {
+	case "M-15":
+		if strings.Contains(reason, "reasoning_effort") || strings.Contains(reason, "medium") {
+			return "未定义推理档位"
+		}
+	case "M-27":
+		if strings.Contains(reason, "tool_choice") && strings.Contains(reason, "incompatible") && strings.Contains(reason, "thinking") {
+			return "思考模式与指定工具不兼容"
+		}
+		if strings.Contains(reason, "not_exist_fn") || strings.Contains(reason, "unknown function") ||
+			strings.Contains(reason, "undeclared function") {
+			return "未声明函数"
+		}
+	}
+	return ""
 }
 
 func applyCustomerRating(out suite.Outcome, id string) suite.Outcome {
@@ -157,6 +214,12 @@ func applyCustomerRating(out suite.Outcome, id string) suite.Outcome {
 	default:
 		out.Status = suite.StatusSkipped
 		out.Metrics["assessment"] = "inconclusive"
+		switch id {
+		case "M-15", "M-23", "M-27", "M-53":
+			out.Defects = nil
+			out.Summary = reason
+			return out
+		}
 	}
 	out.Summary = reason + "；" + out.Summary
 	return out

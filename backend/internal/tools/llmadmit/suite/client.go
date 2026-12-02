@@ -153,6 +153,7 @@ type CallResult struct {
 	StreamAudit *StreamAudit `json:"stream_audit,omitempty"`
 	HTTPStatus  int          `json:"http_status"`
 	Endpoint    string       `json:"endpoint,omitempty"`
+	RequestSHA  string       `json:"request_sha256,omitempty"`
 	RequestID   string       `json:"request_id,omitempty"`
 	// Headers 保留请求头/响应头，便于排查 NewAPI 等上游的 request id、路由与限流信息。
 	RequestHeaders  map[string]string `json:"request_headers,omitempty"`
@@ -310,7 +311,9 @@ func (c *Client) Chat(ctx context.Context, t Target, body map[string]any, timeou
 		return CallResult{ErrKind: "client", ErrMsg: err.Error()}
 	}
 	stream, _ := body["stream"].(bool)
-	return c.doChat(ctx, t, bytes.NewReader(payload), int64(len(payload)), stream, timeout, false)
+	r := c.doChat(ctx, t, bytes.NewReader(payload), int64(len(payload)), stream, timeout, false)
+	r.RequestSHA = fmt.Sprintf("%x", sha256.Sum256(payload))
+	return r
 }
 
 // ChatRaw 以流式 body 调用 /chat/completions；用于大 base64 视频，避免整包驻留内存。
@@ -678,6 +681,15 @@ func (c *Client) postJSON(ctx context.Context, t Target, url string, body map[st
 	if err != nil {
 		return CallResult{ErrKind: "client", ErrMsg: err.Error()}
 	}
+	return c.postRawJSON(ctx, t, url, payload, timeout, anthropic)
+}
+
+// ReplayJSON sends a stored wire request to a single validated endpoint.
+func (c *Client) ReplayJSON(ctx context.Context, t Target, url string, payload []byte, timeout time.Duration, anthropic bool) CallResult {
+	return c.postRawJSON(ctx, t, url, payload, timeout, anthropic)
+}
+
+func (c *Client) postRawJSON(ctx context.Context, t Target, url string, payload []byte, timeout time.Duration, anthropic bool) CallResult {
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(payload))
@@ -697,7 +709,7 @@ func (c *Client) postJSON(ctx context.Context, t Target, url string, body map[st
 		return CallResult{ErrKind: "transport", ErrMsg: err.Error(), E2EMs: ms(start)}
 	}
 	defer res.Body.Close()
-	r := CallResult{HTTPStatus: res.StatusCode, Endpoint: url, RequestID: responseRequestID(res.Header)}
+	r := CallResult{HTTPStatus: res.StatusCode, Endpoint: url, RequestID: responseRequestID(res.Header), RequestSHA: fmt.Sprintf("%x", sha256.Sum256(payload))}
 	attachHeaders(&r, req, res)
 	captureCacheWriteHeaders(res.Header, &r)
 	c.readJSON(res.Body, &r, start)

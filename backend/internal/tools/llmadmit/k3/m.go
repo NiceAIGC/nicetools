@@ -806,13 +806,20 @@ func m43InvalidModel(c *suite.CaseCtx) suite.Outcome {
 func m44ErrorFingerprint(c *suite.CaseCtx) suite.Outcome {
 	r := c.Client.Chat(c, suite.Target{BaseURL: c.Target.BaseURL, APIKey: c.Target.APIKey, Model: "not-exist-model-" + nonce()}, map[string]any{"messages": userMsg("a"), "max_tokens": 32}, suite.TimeoutNormal)
 	e := ev("错误体", map[string]any{}, r, 0)
-	lower := strings.ToLower(r.Raw)
-	for _, fp := range []string{"litellm", "new_api", "new-api", "tengine", "distributor"} {
-		if strings.Contains(lower, fp) {
-			return fail("错误体含网关指纹: "+fp, []suite.Defect{{Level: "P2", Expect: "无网关指纹", Actual: fp, Attribution: "gateway"}}, e)
-		}
+	if fp := errorFingerprint(r.Raw); fp != "" {
+		return fail("错误体含网关指纹: "+fp, []suite.Defect{{Level: "P2", Expect: "无网关指纹", Actual: fp, Attribution: "gateway"}}, e)
 	}
 	return pass("错误体无网关指纹", nil, e)
+}
+
+func errorFingerprint(raw string) string {
+	lower := strings.ToLower(raw)
+	for _, fp := range []string{"litellm", "new_api", "new-api", "tengine", "distributor"} {
+		if strings.Contains(lower, fp) {
+			return fp
+		}
+	}
+	return ""
 }
 
 func m45HugeMaxTokens(c *suite.CaseCtx) suite.Outcome {

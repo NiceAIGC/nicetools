@@ -36,6 +36,16 @@ func diagnosticSuite(s suite.Suite, id, name string, pro bool) suite.Suite {
 			c.Run = withMalformedMessages(c.Run, pro)
 			c.Doc.Method += " 同线路追加 messages 缺失、空数组和错误类型的请求。"
 			c.Doc.Expect += " 区分结构化 4xx、非 JSON 错误、限流、服务错误和未拒绝；作为观察。"
+		case "M-06":
+			if pro {
+				original := c.Run
+				c.Run = func(ctx *suite.CaseCtx) suite.Outcome {
+					out := original(ctx)
+					out.Summary = "并传两个预算字段，只记录实际响应，不能确认任一字段是否被忽略"
+					return out
+				}
+				c.Doc.Expect = "记录 HTTP、用量和结束原因；并传两个预算字段的单次结果不用于判断哪个字段生效。"
+			}
 		case "M-58":
 			c.Run = withWrongToolID(c.Run)
 			c.Doc.Method += " 合法闭环完成后，在原非流式回放中分别改错和删除工具结果 ID。"
@@ -66,12 +76,22 @@ func diagnosticSuite(s suite.Suite, id, name string, pro bool) suite.Suite {
 					c.Doc.Expect = "对照有效、旧开关被结构化拒绝或关闭请求仍有推理证据。仅缺推理字段待核实。"
 				case "M-04":
 					c.Doc.Expect = "输出用量不得超过 max_tokens=32（含推理）。预算内截断通过，超限失败，自然结束且未超限待核实。"
+				case "M-15":
+					c.Doc.Expect = "记录拒绝、接受和截断。HTTP 200 不证明 medium 生效，也不作为硬性失败。"
 				case "M-19":
 					c.Doc.Expect = "若 auto 返回调用，须为已声明工具，含 ID、有效 JSON 参数及 tool_calls 完成原因。直接回答待核实。"
+				case "M-23":
+					c.Doc.Expect = "旧数组请求的接受或拒绝只作留档，不能据 HTTP 状态确认工具子集约束生效。"
 				case "M-25":
 					c.Doc.Expect = "匹配 ID 的工具错误回传后返回完整最终正文；旧合成历史缺少推理导致无法归因的响应待核实。"
+				case "M-27":
+					c.Doc.Expect = "区分未声明函数被拒、思考模式限制指定工具及实际发起未声明调用；只收到思考模式限制时，函数名校验待核实。"
 				case "M-43":
 					c.Doc.Expect = "拒绝无效模型，畸形 messages 返回结构化参数错误。限流、服务错误或无法归因的回包待核实。"
+				case "M-44":
+					c.Doc.Expect = "核对无效模型的结构化错误体是否含原标准列出的网关指纹，无可用错误体时待核实。"
+				case "M-53":
+					c.Doc.Expect = "非默认参数的接受、拒绝和计量单独留档。HTTP 200 本身不能证明非默认值生效。"
 				}
 			}
 		}
