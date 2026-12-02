@@ -9,7 +9,7 @@ import (
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
 
-func TestExplicitScopeDoesNotRunUndeclaredOrDisabledCases(t *testing.T) {
+func TestExplicitScopeRunsEverySelectedCase(t *testing.T) {
 	r, st := setupRunner(t)
 	std := fixtureSuite()
 	calls := make(chan string, 8)
@@ -26,12 +26,21 @@ func TestExplicitScopeDoesNotRunUndeclaredOrDisabledCases(t *testing.T) {
 	server := fakeGateway(0)
 	defer server.Close()
 	target := suite.Target{BaseURL: server.URL, APIKey: "sk-test", Model: "kimi-k3"}
-	for _, ids := range [][]string{nil, {}, {"G1"}, {"VIDEO", "DISABLED"}} {
+	for _, ids := range [][]string{nil, {}, {"G1"}} {
 		if _, err := r.startWithCases("tester", std, target, suite.PresetAll, "", nil, nil, ids, "", true); err == nil {
 			t.Fatalf("accepted scope without a runnable case: %v", ids)
 		}
 	}
-	run, err := r.startWithCases("tester", std, target, suite.PresetAll, "", nil, nil,
+	accepted, err := r.startWithCases("tester", std, target, suite.PresetAll, "", nil, nil, []string{"VIDEO", "DISABLED"}, "", true)
+	if err != nil {
+		t.Fatalf("undeclared or disabled probes must be runnable once selected: %v", err)
+	}
+	waitStatus(t, r, accepted.ID, 5*time.Second, runSucceeded)
+	for len(calls) > 0 {
+		<-calls
+	}
+	// 未声明能力、带 Disabled 标记的用例只要被勾选，就必须进入执行器；声明随勾选自动补齐。
+	run, err := r.startWithCases("tester", std, target, suite.PresetAll, "", map[string]bool{"video": false}, nil,
 		[]string{"CACHE", "T-02", "VIDEO", "DISABLED", "CACHE"}, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -42,8 +51,15 @@ func TestExplicitScopeDoesNotRunUndeclaredOrDisabledCases(t *testing.T) {
 	for id := range calls {
 		invoked = append(invoked, id)
 	}
-	if !reflect.DeepEqual(invoked, []string{"CACHE"}) {
+	if !reflect.DeepEqual(invoked, []string{"CACHE", "VIDEO", "DISABLED"}) {
 		t.Fatalf("unexpected calls: %v", invoked)
+	}
+	var stored Run
+	if err := st.DB.First(&stored, "id = ?", run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if declared := r.declarations(stored); !declared["video"] {
+		t.Fatalf("selected capability must be declared automatically: %v", declared)
 	}
 	var rows []CaseResult
 	if err := st.DB.Where("run_id = ?", run.ID).Order("seq").Find(&rows).Error; err != nil {
@@ -52,8 +68,8 @@ func TestExplicitScopeDoesNotRunUndeclaredOrDisabledCases(t *testing.T) {
 	var ids []string
 	for _, row := range rows {
 		ids = append(ids, row.CaseID)
-		if row.CaseID == "VIDEO" && row.Status != suite.StatusExempt || row.CaseID == "DISABLED" && row.Status != suite.StatusSkipped {
-			t.Fatalf("unexpected non-execution result: %s %s", row.CaseID, row.Status)
+		if row.CaseID != "G1" && row.Status != suite.StatusPassed {
+			t.Fatalf("selected case must record its executed result: %s %s %s", row.CaseID, row.Status, row.Summary)
 		}
 	}
 	if !reflect.DeepEqual(ids, []string{"G1", "T-02", "CACHE", "VIDEO", "DISABLED"}) {

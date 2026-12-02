@@ -59,9 +59,8 @@ func ProSuite() suite.Suite {
 			c.Name = "近 1M 上下文头中尾校验"
 			proReplace(c, proContext, "校准约 950k 输入，实际 usage ≥900k，头中尾三码全部正确")
 		case "M-07", "M-45", "M-46", "M-B5", "M-B6":
+			// 沿用 K3 执行器真实发送请求；Pro 标准只把它们定为记录项并默认不勾选，勾选后照常执行。
 			c.Level, c.DefaultSkip = suite.LevelRecord, true
-			c.Disabled = true
-			proReplace(c, proInactive, "保留用例 ID。现有短预算验证已覆盖核心契约，或旧探针存在高额生成风险")
 		case "F-01", "F-02", "M-30", "M-30B", "M-47":
 			switch c.ID {
 			case "F-01":
@@ -72,12 +71,12 @@ func ProSuite() suite.Suite {
 				c.Name = "模型自报观察"
 			}
 			c.DefaultSkip = true
-			proObserve(c)
+			proRecord(c)
 		case "F-08", "F-09", "M-04", "M-06", "M-15", "M-18", "M-19", "M-23", "M-24", "M-25", "M-27", "M-29", "M-31", "M-38", "M-39", "M-43", "M-44", "M-48", "M-53", "M-55", "M-56", "M-57", "M-B2", "M-B3", "M-B4":
-			proObserve(c)
+			proRecord(c)
 		default:
 			if c.Group == suite.GroupLatency {
-				proObserve(c)
+				proBenchmarkRecord(c)
 			}
 		}
 	}
@@ -91,10 +90,16 @@ func proReplace(c *suite.Case, exec func(*suite.CaseCtx) suite.Outcome, rule str
 	c.Doc.Ref = "K3.1 Pro v1 · 官方协议与项目验收"
 }
 
-func proObserve(c *suite.Case) {
+// proRecord 把目录中的记录项标为 P2。用例照常发送请求并保留执行器的真实结论，
+// 只调整级别和说明；通过、失败与证据不足按实际结果记录，不再改写成跳过。
+func proRecord(c *suite.Case) {
+	c.Level = suite.LevelRecord
+	c.Doc.Expect = "保留请求及可观测的协议状态和指标，按用例判据记录结论。"
+}
+
+// proBenchmarkRecord 性能基准同样记为记录项；裁决摘要把它作为观察项，数值评分仍按实测结论。
+func proBenchmarkRecord(c *suite.Case) {
 	original := c.Run
-	caseID := c.ID
-	benchmark := c.Group == suite.GroupLatency
 	c.Level = suite.LevelRecord
 	c.Doc.Expect = "保留请求及可观测的协议状态和指标，作为诊断记录。"
 	c.Run = func(ctx *suite.CaseCtx) suite.Outcome {
@@ -103,57 +108,11 @@ func proObserve(c *suite.Case) {
 			out.Metrics = map[string]any{}
 		}
 		out.Metrics["admission_observation"] = true
-		switch {
-		case benchmark, provenProObservation(caseID, out):
-			// Keep the executor's measured outcome for scoring. The suite still
-			// treats these cases as observations for the admission verdict.
-		case caseID == "M-24" || caseID == "M-B4":
-			out.Status = suite.StatusSkipped
-			out.Metrics["assessment"] = "inconclusive"
-			out.Summary = "证据不足：" + out.Summary
-		default:
-			out.Status = suite.StatusSkipped
-			if out.Metrics["assessment"] != "inconclusive" {
-				out.Metrics["assessment"] = "observation"
-				out.Summary = "观察：" + out.Summary
-			}
-		}
 		for i := range out.Defects {
 			out.Defects[i].Level = "P2"
 		}
 		return out
 	}
-}
-
-func provenProObservation(id string, out suite.Outcome) bool {
-	switch id {
-	case "M-24":
-		if len(out.Evidence) != 1 {
-			return false
-		}
-		r := out.Evidence[0].Result
-		if _, ok := proEnvelope(r); ok {
-			return true
-		}
-		return r.HTTPStatus == 200 && r.ErrKind == "" && len(toolCallNames(r.Raw)) > 0
-	case "M-B4":
-		if len(out.Evidence) != 12 {
-			return false
-		}
-		for _, sample := range out.Evidence {
-			r := sample.Result
-			if r.HTTPStatus != 200 || r.ErrKind != "" || r.Usage == nil || r.Usage.PromptTokens <= 0 {
-				return false
-			}
-		}
-		return true
-	default:
-		return false
-	}
-}
-
-func proInactive(*suite.CaseCtx) suite.Outcome {
-	return suite.Outcome{Status: suite.StatusSkipped, Summary: "此旧探针在 K3.1 Pro 标准中未启用"}
 }
 
 func proText(prompt string, budget int) map[string]any {

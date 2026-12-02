@@ -239,9 +239,9 @@ export default function LlmAdmission() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suite?.id, batch]);
 
+  // 勾选即执行：能力用例的声明随勾选自动补齐，停用标记和管理员默认值之外不再有额外门槛。
   const isRunnable = (cs: SuiteCase) => isGate(cs) ? !!batch || !cs.default_mode : (
-    !isWrittenCase(cs) && !cs.disabled && !(batch ? overrides[cs.id] : cs.default_mode) &&
-    (!cs.capability || declarations[cs.capability])
+    !isWrittenCase(cs) && !(batch ? overrides[cs.id] : cs.default_mode)
   );
   const hasSelectedCases = scopedCases.some((cs) => !isGate(cs) && selectedCases.has(cs.id));
   const selectedScope = hasSelectedCases ? scopedCases.filter((cs) => isGate(cs) || selectedCases.has(cs.id)) : [];
@@ -559,7 +559,7 @@ export default function LlmAdmission() {
                         <Button size="sm" variant="light" onPress={resetDefault}>恢复默认</Button>
                       </div>
                     </div>
-                    <p className="px-3 pb-2 text-xs text-default-400">批量操作仅影响当前筛选结果。选中用例时自动包含前置闸门，能力用例需单独确认支持。</p>
+                    <p className="px-3 pb-2 text-xs text-default-400">批量操作仅影响当前筛选结果。选中用例时自动包含前置闸门；勾选的能力用例按声明支持执行，书面回填项不发送请求。</p>
                     <div className="max-h-[60vh] overflow-y-auto">
                       {visibleCases.length === 0 && <p className="px-4 py-8 text-center text-sm text-default-400">没有匹配的用例</p>}
                       {visibleCases.map((cs) => {
@@ -589,12 +589,12 @@ export default function LlmAdmission() {
                                     const mode = event.target.value;
                                     if (mode === "execute" || mode === "skip" || mode === "exempt") setOverrides((previous) => ({...previous, [cs.id]: mode === "execute" ? "" : mode}));
                                   }}>
-                                    <SelectItem key="execute">{cs.capability && !declarations[cs.capability] ? "未声明能力，豁免" : "计划执行"}</SelectItem>
+                                    <SelectItem key="execute">计划执行</SelectItem>
                                     <SelectItem key="skip">跳过</SelectItem>
                                     <SelectItem key="exempt">豁免</SelectItem>
                                   </Select>
                                 </div>}
-                              {batch && checked && ["M-51", "M-52"].includes(cs.id) && <p className="mt-1 text-xs text-default-600">书面回填，运行时跳过</p>}
+                              {checked && isWrittenCase(cs) && <p className="mt-1 text-xs text-default-600">书面回填项：不发送请求，运行时记录为跳过，不计入通过率。</p>}
                             </div>
                           </div>
                         );
@@ -635,7 +635,7 @@ export default function LlmAdmission() {
                   )}
                 </div>
               </details>}
-            {selectedScope.length > plannedCases.length && <p className="text-xs text-default-500">未计划执行 {selectedScope.length - plannedCases.length} 项。请检查能力声明、停用或豁免设置。</p>}
+            {selectedScope.length > plannedCases.length && <p className="text-xs text-default-500">未计划执行 {selectedScope.length - plannedCases.length} 项。请检查书面回填项、管理员默认跳过或豁免设置。</p>}
             {!runnableNonGate && <p className="text-xs text-default-500">请选择至少一个可执行的非闸门用例。</p>}
             {runnableNonGate && <p className="text-xs text-default-400">耗时按分组粗估，不含排队。长用例实际耗时可能高于估计。</p>}
             <p className="text-xs text-default-400">提交后自动排队；暂停任务不会阻塞队列。</p>

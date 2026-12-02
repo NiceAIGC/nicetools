@@ -18,9 +18,7 @@ var greenBlueRedMP4 []byte
 
 func withVideoOrder(run func(*suite.CaseCtx) suite.Outcome, pro bool) func(*suite.CaseCtx) suite.Outcome {
 	return func(c *suite.CaseCtx) suite.Outcome {
-		if c.Declared == nil || !c.Declared(CapVideo) {
-			return suite.Outcome{Status: suite.StatusExempt, Summary: "能力声明未支持：视频理解"}
-		}
+		// 能力豁免只由执行器在未显式勾选用例的整组测试中处理；勾选的用例到这里时已经视为声明支持。
 		out := run(c)
 		if out.Status != suite.StatusPassed {
 			return out

@@ -1133,6 +1133,8 @@ type videoLimitResult struct {
 	limitBytes      int
 	supported       bool
 	unsupportedURL  bool
+	// untested 表示 URL 通道因缺少公开媒体地址而没有发出任何请求。
+	untested        bool
 	probes          int
 	maxRequestBytes int
 	lastReason      string
@@ -1319,7 +1321,7 @@ func mB2VideoLimit(c *suite.CaseCtx) suite.Outcome {
 	}
 
 	urlBase := c.MediaURL("red.mp4")
-	url := videoLimitResult{unsupportedURL: true, lastReason: "本服务未配置公开媒体地址"}
+	url := videoLimitResult{unsupportedURL: true, untested: true, lastReason: "本服务未配置公开媒体地址（PUBLIC_ORIGIN），URL 通道未执行"}
 	if urlBase != "" {
 		url = search("url", func(size int) (suite.CallResult, int, suite.Evidence) {
 			return videoLimitProbe(c, "url", size, fmt.Sprintf("%s?size=%d", strings.TrimSuffix(urlBase, "/"), size))
@@ -1335,6 +1337,9 @@ func mB2VideoLimit(c *suite.CaseCtx) suite.Outcome {
 	}
 
 	summary := fmt.Sprintf("base64 上限 %.1f MiB；URL %s", metrics["base64_limit_mib"], func() string {
+		if url.untested {
+			return "通道未执行（本服务未配置公开媒体地址）"
+		}
 		if url.unsupportedURL {
 			return "不支持/未测"
 		}
@@ -1343,6 +1348,11 @@ func mB2VideoLimit(c *suite.CaseCtx) suite.Outcome {
 		}
 		return "未通过"
 	}())
+	// URL 通道因缺少配置没有发出请求时，不能把整项记为通过；标明具体受阻原因。
+	if url.untested {
+		metrics["assessment"] = "inconclusive"
+		return suite.Outcome{Status: suite.StatusSkipped, Summary: "证据不足：" + summary + "；整项不记为通过，配置 PUBLIC_ORIGIN 后复测", Metrics: metrics, Defects: defects, Evidence: evidence}
+	}
 	return suite.Outcome{Status: suite.StatusPassed, Summary: summary, Metrics: metrics, Defects: defects, Evidence: evidence}
 }
 
@@ -1364,7 +1374,8 @@ func m30BVideoChannels(c *suite.CaseCtx) suite.Outcome {
 
 	url := c.MediaURL("red.mp4")
 	urlOK := false
-	if url == "" {
+	urlUntested := url == ""
+	if urlUntested {
 		metrics["url_http"] = "本服务未配置公开地址，URL 通道未测"
 	} else {
 		urlBody := map[string]any{"messages": videoMsg("这段视频的主体是什么颜色？只回答颜色。", url), "max_tokens": videoProbeMaxTokens}
@@ -1392,7 +1403,13 @@ func m30BVideoChannels(c *suite.CaseCtx) suite.Outcome {
 	if urlOK {
 		return pass("base64 与 URL 双通道均正确识别", metrics, evidence...)
 	}
-	return pass("base64 视频正确识别；URL 通道不支持/未测（记录）", metrics, evidence...)
+	// URL 通道因缺少公开媒体地址没有发出请求时，不能把整项记为通过；标明具体受阻原因。
+	if urlUntested {
+		metrics["url_note"] = "本服务未配置公开媒体地址（PUBLIC_ORIGIN），URL 通道未执行"
+		metrics["assessment"] = "inconclusive"
+		return suite.Outcome{Status: suite.StatusSkipped, Summary: "证据不足：base64 通道已通过；URL 通道未执行——本服务未配置公开媒体地址（PUBLIC_ORIGIN），整项不记为通过，配置后复测", Metrics: metrics, Evidence: evidence}
+	}
+	return pass("base64 视频正确识别；URL 通道不支持/异常（记录）", metrics, evidence...)
 }
 
 // M-B3：70k token 前缀预热，0/30/60/120/300s 检查点；TTL ≥ 30s。
