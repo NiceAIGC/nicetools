@@ -594,7 +594,7 @@ export default function LlmAdmission() {
                                     <SelectItem key="exempt">豁免</SelectItem>
                                   </Select>
                                 </div>}
-                              {batch && checked && ["M-51", "M-52"].includes(cs.id) && <p className="mt-1 text-xs text-default-600">书面回填，运行时跳过</p>}
+                              {checked && isWrittenCase(cs) && <p className="mt-1 text-xs text-default-600">书面回填项：不发送请求，运行时记录为跳过，不计入通过率。</p>}
                             </div>
                           </div>
                         );
