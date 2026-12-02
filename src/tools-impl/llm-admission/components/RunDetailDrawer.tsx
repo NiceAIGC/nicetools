@@ -209,6 +209,7 @@ export default function RunDetailDrawer({
                       {detail.run.quality.limitation && <p className="text-warning">{detail.run.quality.limitation}</p>}
                       {!!detail.run.quality.critical_failures?.length && <p className="text-danger">必过项失败 · {detail.run.quality.critical_failures.join("、")}</p>}
                       {!!detail.run.quality.performance_failures?.length && <p className="text-danger">性能不达标 · {detail.run.quality.performance_failures.join("、")}</p>}
+                      {!!detail.run.quality.benchmark_request_failures?.length && <p className="text-danger">性能校准请求失败 · {detail.run.quality.benchmark_request_failures.join("、")}</p>}
                       {detail.run.quality.historical_review && <p className="text-default-500">历史只读复核 · 原评级 {detail.run.quality.original_grade}，依据留档证据重算评分</p>}
                     </div>
                   )}

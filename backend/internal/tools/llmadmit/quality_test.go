@@ -141,3 +141,16 @@ func TestReportKeepsCalibrationFailureWithoutTimingSamples(t *testing.T) {
 		t.Fatalf("performance Markdown omitted failure evidence or targets: %s", md)
 	}
 }
+
+func TestArchivedCalibrationUsesRecordedDefect(t *testing.T) {
+	run := Run{Suite: "k3.1-pro-v2.2"}
+	row := CaseResult{CaseID: "B-4K", Group: suite.GroupLatency, Status: suite.StatusSkipped, Summary: "观察：B-4K 输入校准失败",
+		Defects: `[{"expect":"可用 token 校准","actual":"校准请求失败: HTTP 0 context deadline exceeded"}]`}
+	if status, _ := reviewCase(run, row); status != suite.StatusFailed {
+		t.Fatalf("recorded timeout should be a request failure: %s", status)
+	}
+	row.Defects = `[{"expect":"可用 token 校准","actual":"校准请求失败: HTTP 200"}]`
+	if status, _ := reviewCase(run, row); status != "inconclusive" {
+		t.Fatalf("missing calibration usage should remain inconclusive: %s", status)
+	}
+}

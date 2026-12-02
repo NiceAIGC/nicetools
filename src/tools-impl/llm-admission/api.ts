@@ -72,6 +72,7 @@ export interface Run {
     exempt: number;
     critical_failures?: string[];
     performance_failures?: string[];
+    benchmark_request_failures?: string[];
     original_grade?: string;
     historical_review?: boolean;
     limitation?: string;

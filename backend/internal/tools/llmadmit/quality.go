@@ -11,18 +11,19 @@ import (
 )
 
 type qualityRating struct {
-	Selection           caseCounts `json:"selection"`
-	Gates               caseCounts `json:"gates"`
-	Scope               string     `json:"scope"`
-	Inconclusive        int        `json:"inconclusive"`
-	Observation         int        `json:"observation"`
-	Unexecuted          int        `json:"unexecuted"`
-	Exempt              int        `json:"exempt"`
-	CriticalFailures    []string   `json:"critical_failures,omitempty"`
-	PerformanceFailures []string   `json:"performance_failures,omitempty"`
-	OriginalGrade       string     `json:"original_grade,omitempty"`
-	HistoricalReview    bool       `json:"historical_review,omitempty"`
-	Limitation          string     `json:"limitation,omitempty"`
+	Selection                caseCounts `json:"selection"`
+	Gates                    caseCounts `json:"gates"`
+	Scope                    string     `json:"scope"`
+	Inconclusive             int        `json:"inconclusive"`
+	Observation              int        `json:"observation"`
+	Unexecuted               int        `json:"unexecuted"`
+	Exempt                   int        `json:"exempt"`
+	CriticalFailures         []string   `json:"critical_failures,omitempty"`
+	PerformanceFailures      []string   `json:"performance_failures,omitempty"`
+	BenchmarkRequestFailures []string   `json:"benchmark_request_failures,omitempty"`
+	OriginalGrade            string     `json:"original_grade,omitempty"`
+	HistoricalReview         bool       `json:"historical_review,omitempty"`
+	Limitation               string     `json:"limitation,omitempty"`
 }
 
 type caseCounts struct {
@@ -105,6 +106,9 @@ func (q qualityRating) notes() []string {
 	if len(q.PerformanceFailures) > 0 {
 		lines = append(lines, "性能不达标 · "+strings.Join(q.PerformanceFailures, "、"))
 	}
+	if len(q.BenchmarkRequestFailures) > 0 {
+		lines = append(lines, "性能校准请求失败 · "+strings.Join(q.BenchmarkRequestFailures, "、"))
+	}
 	if q.HistoricalReview {
 		lines = append(lines, "历史只读复核 · 原评级 "+q.OriginalGrade+"，按留档证据重算。TTFT P95 在原始样本齐全时重新计算")
 	}
@@ -172,19 +176,42 @@ func admissionSummary(rows []CaseResult) summary {
 	return buildSummary(view)
 }
 
+func failedBenchmarkCalibration(row CaseResult) bool {
+	if strings.Contains(row.Summary, "输入校准请求失败：") {
+		return true
+	}
+	if !strings.Contains(row.Summary, "输入校准失败") {
+		return false
+	}
+	var defects []suite.Defect
+	_ = json.Unmarshal([]byte(row.Defects), &defects)
+	reasons := []string{row.Summary}
+	for _, defect := range defects {
+		if defect.Expect == "可用 token 校准" {
+			reasons = append(reasons, defect.Actual)
+		}
+	}
+	for _, reason := range reasons {
+		_, detail, ok := strings.Cut(reason, "校准请求失败: HTTP ")
+		fields := strings.Fields(detail)
+		if !ok || len(fields) == 0 {
+			continue
+		}
+		code, err := strconv.Atoi(fields[0])
+		if err == nil && (code >= 400 || code == 0 && (strings.Contains(detail, "deadline exceeded") || strings.Contains(detail, "timeout"))) {
+			return true
+		}
+	}
+	return false
+}
+
 func reviewCase(run Run, row CaseResult) (string, bool) {
 	metrics := qualityMetrics(row.Metrics)
-	if row.Group == suite.GroupLatency && row.Status == suite.StatusSkipped {
-		// Older calibration failures only retained the HTTP status in the summary.
-		if _, detail, ok := strings.Cut(row.Summary, "输入校准失败：校准请求失败: HTTP "); ok {
-			fields := strings.Fields(detail)
-			if len(fields) > 0 {
-				code, _ := strconv.Atoi(fields[0])
-				if code >= 400 || code == 0 && (strings.Contains(detail, "deadline exceeded") || strings.Contains(detail, "timeout")) {
-					return suite.StatusFailed, true
-				}
-			}
+	if row.Group == suite.GroupLatency && row.Status == suite.StatusSkipped && strings.Contains(row.Summary, "输入校准失败") {
+		if failedBenchmarkCalibration(row) {
+			return suite.StatusFailed, true
 		}
+		return "inconclusive", true
 	}
 	if row.Group == suite.GroupLatency && row.Status == suite.StatusSkipped &&
 		k3.IsProSuite(run.Suite) && strings.HasPrefix(row.Summary, "观察：") {
@@ -273,7 +300,11 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 				q.CriticalFailures = append(q.CriticalFailures, row.CaseID)
 			}
 			if row.Group == suite.GroupLatency {
-				q.PerformanceFailures = append(q.PerformanceFailures, row.CaseID)
+				if failedBenchmarkCalibration(*row) {
+					q.BenchmarkRequestFailures = append(q.BenchmarkRequestFailures, row.CaseID)
+				} else {
+					q.PerformanceFailures = append(q.PerformanceFailures, row.CaseID)
+				}
 			}
 		}
 	}
@@ -307,6 +338,8 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 		q.Limitation = "存在性能不达标，评级仅为本次通过率"
 	case run.Status != "" && run.Status != runSucceeded && run.Status != runFailed:
 		q.Limitation = "任务未完成，当前数据仅为阶段结果"
+	case len(q.BenchmarkRequestFailures) > 0:
+		q.Limitation = "存在性能校准请求失败，评级仅为本次通过率"
 	case q.Inconclusive > 0:
 		q.Limitation = "存在证据不足项，评级仅覆盖已判定用例"
 	}

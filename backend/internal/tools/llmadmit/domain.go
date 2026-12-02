@@ -87,7 +87,7 @@ func (m *Module) annotateRuns(runs []Run) {
 		ids = append(ids, runs[i].ID)
 	}
 	var rows []CaseResult
-	_ = m.db.Model(&CaseResult{}).Select("run_id,case_id,status,level,\"group\",summary,metrics,http_status,evidence_sha").Where("run_id IN ?", ids).Order("seq").Find(&rows).Error
+	_ = m.db.Model(&CaseResult{}).Select("run_id,case_id,status,level,\"group\",summary,metrics,http_status,evidence_sha,defects").Where("run_id IN ?", ids).Order("seq").Find(&rows).Error
 	byRun := make(map[string][]CaseResult, len(runs))
 	for _, row := range rows {
 		byRun[row.RunID] = append(byRun[row.RunID], row)
