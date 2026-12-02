@@ -219,10 +219,12 @@ func TestDiagnosticVideoOrderPreservesColorVerdict(t *testing.T) {
 		fmt.Fprintf(w, `{"object":"chat.completion","choices":[{"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, text)
 	})
 	run := withVideoOrder(func(*suite.CaseCtx) suite.Outcome { return pass("颜色正确", nil) }, true)
-	if out := run(c); out.Status != suite.StatusExempt || calls.Load() != 0 {
-		t.Fatal("undeclared video must not be called")
+	// 能力豁免由执行器负责；到达用例的请求不再因 Declared 为空而额外豁免。
+	if out := run(c); out.Status != suite.StatusPassed || calls.Load() != 2 {
+		t.Fatalf("video order probes must run without a separate declaration check: %s %d", out.Status, calls.Load())
 	}
 	c.Declared = func(capability string) bool { return capability == CapVideo }
+	calls.Store(0)
 	out := run(c)
 	if calls.Load() != 2 || out.Status != suite.StatusPassed || !strings.Contains(out.Summary, "时间顺序正确") || !strings.Contains(out.Summary, "顺序不同，待校准") {
 		t.Fatal(out.Summary)

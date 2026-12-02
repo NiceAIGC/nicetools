@@ -38,10 +38,41 @@ func TestObservedBenchmarkPreservesMeasuredOutcome(t *testing.T) {
 		c := suite.Case{ID: "B-4K", Group: suite.GroupLatency, Run: func(*suite.CaseCtx) suite.Outcome {
 			return suite.Outcome{Status: status}
 		}}
-		proObserve(&c)
+		proBenchmarkRecord(&c)
 		got := c.Run(nil)
 		if got.Status != status || got.Metrics["admission_observation"] != true || c.Level != suite.LevelRecord {
 			t.Errorf("%s lost observed outcome: %+v", status, got)
+		}
+	}
+}
+
+// Pro 的格式记录项：请求照常执行，通过/失败按执行器真实结论记录，不再改写成观察或跳过。
+func TestProRecordKeepsExecutedVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		status, summary string
+		defects         []suite.Defect
+	}{
+		{suite.StatusPassed, "视频双对照通过", nil},
+		{suite.StatusFailed, "视频双对照失败", []suite.Defect{{Level: "P0", Expect: "红答红", Actual: "答蓝"}}},
+		{suite.StatusSkipped, "证据不足：没有可判断的 stop 样本", nil},
+	} {
+		c := suite.Case{ID: "M-30", Group: suite.GroupFormat, Level: suite.LevelP0, Run: func(*suite.CaseCtx) suite.Outcome {
+			return suite.Outcome{Status: tc.status, Summary: tc.summary, Defects: tc.defects,
+				Evidence: []suite.Evidence{{Label: "红视频", Result: suite.CallResult{HTTPStatus: 200}}}}
+		}}
+		proRecord(&c)
+		got := c.Run(nil)
+		if c.Level != suite.LevelRecord || got.Status != tc.status || got.Summary != tc.summary ||
+			len(got.Defects) != len(tc.defects) || got.Metrics["admission_observation"] != nil || got.Metrics["assessment"] != nil {
+			t.Fatalf("%s was rewritten: level=%s %+v", tc.status, c.Level, got)
+		}
+	}
+	s := ProV22Suite()
+	for _, id := range []string{"M-07", "M-45", "M-46", "M-B5", "M-B6", "M-30", "M-24", "F-01"} {
+		for _, c := range s.Cases {
+			if c.ID == id && (c.Disabled || c.Run == nil) {
+				t.Fatalf("%s is still disabled in %s", id, s.ID)
+			}
 		}
 	}
 }

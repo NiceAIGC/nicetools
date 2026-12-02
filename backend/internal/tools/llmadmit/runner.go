@@ -171,7 +171,8 @@ func (r *Runner) Start(createdBy string, s suite.Suite, target suite.Target, pre
 }
 
 // StartWithCases 创建任务并加入队列；并发任务固定为 1，后续任务显示 queued。
-// preset 决定默认跑哪一组用例（空 = 全测）；caseIDs 非空时只跑显式用例并自动带上闸门；
+// preset 决定默认跑哪一组用例（空 = 全测）；caseIDs 非空时只跑显式用例并自动带上闸门，
+// 勾选的能力用例自动声明对应能力，不因未声明而豁免；
 // overrides 为用例级自定义（skip=不测试 / exempt=手动豁免），键不存在的用例或非法取值直接报错。
 func (r *Runner) StartWithCases(createdBy string, s suite.Suite, target suite.Target, preset suite.Group, channel string, declarations map[string]bool, overrides map[string]string, caseIDs []string, sources ...string) (Run, error) {
 	var sourceID string
@@ -252,6 +253,18 @@ func (r *Runner) startWithCases(createdBy string, s suite.Suite, target suite.Ta
 	for id, mode := range overrides {
 		merged[id] = mode
 	}
+	// 显式勾选（含复测）即要求验证所选能力：勾选的能力用例自动声明对应能力，
+	// 不再因能力未声明而豁免；未勾选的能力保持用户声明原值。
+	if len(caseIDs) > 0 {
+		if declarations == nil {
+			declarations = map[string]bool{}
+		}
+		for _, c := range selected {
+			if c.Capability != "" {
+				declarations[c.Capability] = true
+			}
+		}
+	}
 	if source.ID != "" || explicitCapabilities {
 		runnable := false
 		for _, c := range selected {
@@ -261,10 +274,7 @@ func (r *Runner) startWithCases(createdBy string, s suite.Suite, target suite.Ta
 				}
 				continue
 			}
-			if explicitCapabilities && c.Disabled {
-				merged[c.ID] = "skip"
-			}
-			if merged[c.ID] == "" && (c.Capability == "" || declarations[c.Capability]) && c.ID != "M-51" && c.ID != "M-52" {
+			if merged[c.ID] == "" && c.ID != "M-51" && c.ID != "M-52" {
 				runnable = true
 			}
 		}
@@ -280,14 +290,6 @@ func (r *Runner) startWithCases(createdBy string, s suite.Suite, target suite.Ta
 				if _, exists := merged[c.ID]; !exists {
 					merged[c.ID] = "skip"
 				}
-			}
-		}
-	}
-	// 显式勾选用例时，勾选即视为要求验证该能力，自动声明对应能力。
-	if len(caseIDs) > 0 && source.ID == "" && !explicitCapabilities {
-		for _, c := range selected {
-			if c.Capability != "" {
-				declarations[c.Capability] = true
 			}
 		}
 	}
