@@ -114,7 +114,8 @@ func (w *pdfWriter) hero(rep report) {
 
 // verdictBadge 画右上角的大结论徽章，附通过率进度条。
 func (w *pdfWriter) verdictBadge(rep report, x, y, width, height float64) {
-	passed, assessed, rate := compliance(rep.Summary)
+	passed, total, rate := scopeRating(rep.Summary, rep.Quality)
+	assessed := rep.Summary.Passed + rep.Summary.Failed
 	fg, bg := colorMuted, colorPanel
 	value := "—"
 	if assessed > 0 {
@@ -134,7 +135,7 @@ func (w *pdfWriter) verdictBadge(rep report, x, y, width, height float64) {
 	}
 	sub := "暂无已判定结果"
 	if assessed > 0 {
-		sub = fmt.Sprintf("%s · %d / %d 项通过", rep.Grade, passed, assessed)
+		sub = fmt.Sprintf("%s · %d / %d 项通过", rep.Grade, passed, total)
 	}
 	w.drawText(sub, x+10, y+58, 5.8, colorMuted)
 }
@@ -147,7 +148,8 @@ func (w *pdfWriter) verdictPanel(rep report) {
 	leftX := pdfMargin + 12
 	leftW := 300.0
 	s := rep.Summary
-	_, assessed, rate := compliance(s)
+	_, total, rate := scopeRating(s, rep.Quality)
+	assessed := s.Passed + s.Failed
 	rateFg, _ := rateColors(rate)
 	rateText := "—"
 	if assessed > 0 {
@@ -157,8 +159,8 @@ func (w *pdfWriter) verdictPanel(rep report) {
 	w.drawText(rateText, leftX, top+19, 12, rateFg)
 	if rep.Quality != nil {
 		n, gates := rep.Quality.Selection, rep.Quality.Gates
-		counts := fmt.Sprintf("勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 计分 %d",
-			n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed)
+		counts := fmt.Sprintf("勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 已判定 %d/%d",
+			n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed, total)
 		w.drawText(w.clipUnits(counts, leftW/6.7), leftX, top+33, 6.7, colorBody)
 		w.drawText(fmt.Sprintf("勾选结果 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d",
 			n.Passed, n.Failed, n.Inconclusive, n.Observation), leftX, top+45, 6.7, colorMuted)
@@ -194,7 +196,8 @@ func (w *pdfWriter) verdictPanel(rep report) {
 func (w *pdfWriter) diagnostics(rep report) {
 	w.sectionHeader("评测诊断", "先看四个数：通过率、用例规模、未通过项、性能达标档位。")
 	s := rep.Summary
-	passed, assessed, rate := compliance(s)
+	passed, total, rate := scopeRating(s, rep.Quality)
+	assessed := s.Passed + s.Failed
 	rateFg, rateBg := rateColors(rate)
 
 	levelCount := map[string]int{}
@@ -209,7 +212,7 @@ func (w *pdfWriter) diagnostics(rep report) {
 	perfRows, _ := collectPerformance(rep.Cases)
 	perfTotal, perfPass, _ := perfVerdict(perfRows)
 
-	rateValue, rateSub := fmt.Sprintf("%.1f%%", rate), fmt.Sprintf("通过 %d / 考核 %d 项", passed, assessed)
+	rateValue, rateSub := fmt.Sprintf("%.1f%%", rate), fmt.Sprintf("通过 %d / 范围 %d 项", passed, total)
 	if assessed == 0 {
 		rateValue, rateSub, rateFg, rateBg = "—", "无可执行用例", colorMuted, colorPanel
 	}
@@ -283,7 +286,7 @@ func (w *pdfWriter) diagnostics(rep report) {
 	}
 	w.y = top + 62
 	w.gap(6)
-	w.textColor("口径：通过率 = 通过 ÷（通过 + 失败）。性能通过须满足原有 SLA，缺少有效时延样本时显示证据不足。", 7, 10, colorFaint)
+	w.textColor("口径：通过率 = 通过 ÷ 本次范围总项数。性能通过须满足原有 SLA，缺少有效时延样本时显示证据不足。", 7, 10, colorFaint)
 	w.gap(2)
 }
 
@@ -331,7 +334,7 @@ func (w *pdfWriter) resultsTable(rep report) {
 			g.Observation = rep.Quality.Gates.Observation
 			g.Exempt = rep.Quality.Gates.Exempt
 		}
-		assessed := g.Passed + g.Failed
+		assessed := g.Total
 		rate := 0.0
 		rateText := "—"
 		rateFg := colorMuted
@@ -409,7 +412,7 @@ func (w *pdfWriter) overviewTable(rows []performanceRow) {
 	if len(rows) == 0 {
 		return
 	}
-	w.sectionHeader("对比总览", "TTFT / E2E 用秒，TPOT 用毫秒/token；数值写作「实测 / 门槛」，绿色达标、红色未达标。")
+	w.sectionHeader("对比总览", "TTFT / E2E 用秒，TPOT 用毫秒/token。性能按原门槛判定，缓存列为实测观察。")
 	tableRows := make([][]tableCell, 0, len(rows))
 	for _, row := range rows {
 		m := row.metrics
@@ -421,13 +424,13 @@ func (w *pdfWriter) overviewTable(rows []performanceRow) {
 			scoreCell(m, "e2e_p90_ms", "target_e2e_p90_ms", 0.001, 1, "s", false),
 			scoreCell(m, "success_rate_percent", "target_success_rate_percent", 1, 1, "%", true),
 		)
-		cache := tableCell{Text: percentMetricText(m, "cache_hit_rate_percent"), Color: colorTeal, Align: 2}
+		cache := cacheObservationCell(m)
 		cells = append(cells, cache, statusTableCell(perfStatusLabel(row.status)))
 		tableRows = append(tableRows, cells)
 	}
 	w.tableView(tableStyle{
 		widths:   []float64{52, 44, 60, 60, 58, 58, 44, 44, 58},
-		header:   []tableCell{textCell("场景"), rightCell("输入 tok"), rightCell("TTFT P50 (s)"), rightCell("TTFT P95 (s)"), rightCell("TPOT P50 (ms)"), rightCell("E2E P90 (s)"), rightCell("成功率"), rightCell("缓存"), tableCell{Text: "判定", Align: 1}},
+		header:   []tableCell{textCell("场景"), rightCell("输入 tok"), rightCell("TTFT P50 (s)"), rightCell("TTFT P95 (s)"), rightCell("TPOT P50 (ms)"), rightCell("E2E P90 (s)"), rightCell("成功率"), rightCell("缓存（观察）"), tableCell{Text: "性能判定", Align: 1}},
 		rows:     tableRows,
 		bodySize: 7.2,
 		lineH:    9.6,
@@ -441,6 +444,17 @@ func (w *pdfWriter) overviewTable(rows []performanceRow) {
 	w.gap(4)
 	w.textColor(fmt.Sprintf("本次基准输出预算：%s tokens/请求。", budget), 7, 10, colorMuted)
 	w.gap(6)
+}
+
+func cacheObservationCell(metrics map[string]any) tableCell {
+	cell := tableCell{Text: percentMetricText(metrics, "cache_hit_rate_percent"), Color: colorMuted, Align: 2}
+	if rate, ok := numberMetric(metrics, "cache_hit_rate_percent"); ok && rate < 80 {
+		cell.Color = colorAmber
+		if rate < 50 {
+			cell.Color = colorRed
+		}
+	}
+	return cell
 }
 
 // scoreCell 生成「实测 / 门槛」并按是否达标着色。
@@ -571,7 +585,7 @@ func (w *pdfWriter) performanceSection(rows []performanceRow) {
 			valueCell(m, "success_rate_percent", "target_success_rate_percent", 1, 1, "%", true),
 			tableCell{Text: positiveMetricText(m, "otps_p50", 1), Color: colorTeal, Align: 2},
 			tableCell{Text: positiveMetricText(m, "itl_p95_ms", 1), Color: colorBody, Align: 2},
-			tableCell{Text: percentMetricText(m, "cache_hit_rate_percent"), Color: colorTeal, Align: 2},
+			cacheObservationCell(m),
 		})
 	}
 	w.tableView(tableStyle{

@@ -66,6 +66,10 @@ export interface Run {
     selection: CaseCounts;
     gates: CaseCounts;
     scope: string;
+    scope_total: number;
+    a_plus_withheld?: boolean;
+    cache_failures?: string[];
+    low_cache_observations?: string[];
     inconclusive: number;
     observation: number;
     unexecuted: number;

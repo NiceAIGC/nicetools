@@ -44,7 +44,7 @@ func TestQualityUsesCatalogScopeAndKeepsAdmissionSeparate(t *testing.T) {
 		rows = append(rows, CaseResult{CaseID: fmt.Sprint(i), Group: suite.GroupFormat, Level: "P2", Status: suite.StatusPassed})
 	}
 	s := scoreRun(&run, rows)
-	if run.Grade != "A+" || s.Passed != 45 || s.Failed != 2 || s.Inconclusive != 1 || admissionSummary(rows).Failed != 1 ||
+	if run.Grade != "B" || run.Quality.ScopeTotal != 52 || s.Passed != 45 || s.Failed != 2 || s.Inconclusive != 1 || admissionSummary(rows).Failed != 1 ||
 		run.Quality.Observation != 1 || run.Quality.Unexecuted != 2 || run.Quality.Exempt != 1 ||
 		strings.Join(run.Quality.CriticalFailures, ",") != "M-43" ||
 		strings.Join(run.Quality.PerformanceFailures, ",") != "B-4K" || run.Quality.Limitation == "" {
@@ -92,11 +92,11 @@ func TestQualityReadOnlyReplay(t *testing.T) {
 		}
 		switch run.ID {
 		case "3cddc2213d04e085":
-			if run.Grade != "A" || s.Passed != 40 || s.Failed != 4 || s.Inconclusive != 0 {
+			if run.Grade != "B" || run.Quality.ScopeTotal != 47 || s.Passed != 40 || s.Failed != 4 || s.Inconclusive != 0 {
 				t.Fatalf("unexpected historical replay: %+v", s)
 			}
 		case "6ffb7dcadce1b16c":
-			if run.Grade != "B" || s.Passed != 50 || s.Failed != 6 || s.Inconclusive != 3 ||
+			if run.Grade != "D" || run.Quality.ScopeTotal != 74 || s.Passed != 50 || s.Failed != 6 || s.Inconclusive != 3 ||
 				strings.Join(run.Quality.CriticalFailures, ",") != "M-B1" {
 				t.Fatalf("unexpected historical replay: %+v %+v", s, run.Quality)
 			}
@@ -152,5 +152,24 @@ func TestArchivedCalibrationUsesRecordedDefect(t *testing.T) {
 	row.Defects = `[{"expect":"可用 token 校准","actual":"校准请求失败: HTTP 200"}]`
 	if status, _ := reviewCase(run, row); status != "inconclusive" {
 		t.Fatalf("missing calibration usage should remain inconclusive: %s", status)
+	}
+}
+
+func TestAPlusRequiresNoCriticalOrMeasuredFailures(t *testing.T) {
+	for _, failing := range []CaseResult{
+		{CaseID: "P1", Level: "P1", Group: suite.GroupFormat, Status: suite.StatusFailed},
+		{CaseID: "B-4K", Level: "P2", Group: suite.GroupLatency, Status: suite.StatusFailed},
+		{CaseID: "M-B4", Level: "P2", Group: suite.GroupCache, Status: suite.StatusFailed},
+	} {
+		var rows []CaseResult
+		for i := 0; i < 99; i++ {
+			rows = append(rows, CaseResult{CaseID: fmt.Sprint(i), Status: suite.StatusPassed})
+		}
+		rows = append(rows, failing)
+		run := Run{Status: runSucceeded}
+		scoreRun(&run, rows)
+		if run.PassRate != 99 || run.Grade != "—" || !run.Quality.APlusWithheld {
+			t.Fatalf("%s should withhold A+ while retaining 99%%: %+v %+v", failing.CaseID, run, run.Quality)
+		}
 	}
 }

@@ -193,7 +193,7 @@ export default function RunDetailDrawer({
                     <span className="break-all font-mono text-lg font-semibold sm:text-xl">{detail ? hostOf(detail.run.base_url) : "任务详情"}</span>
                     <span className="text-sm text-default-500">{detail?.run.model}</span>
                     {detail && <Chip size="sm" variant="flat" color={statusColor[detail.run.status]} className="h-5 text-[10px]">{statusLabel[detail.run.status]}</Chip>}
-                    {detail?.run.assessed ? <Chip size="sm" variant="flat" color={detail.run.quality?.limitation ? "warning" : gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">评级 {gradeOf(detail.run)} · {detail.run.pass_rate?.toFixed(1)}% · {detail.run.quality?.scope || "本次测试"}</Chip> : null}
+                    {detail?.run.assessed ? <Chip size="sm" variant="flat" color={detail.run.quality?.limitation ? "warning" : gradeColor(gradeOf(detail.run))} className="h-5 text-[10px]">{detail.run.quality?.a_plus_withheld ? "暂不授予 A+" : "评级 " + gradeOf(detail.run)} · {detail.run.passed}/{detail.run.quality?.scope_total ?? detail.run.total_cases} · {detail.run.pass_rate?.toFixed(1)}% · {detail.run.quality?.scope || "本次测试"}</Chip> : null}
                   </div>
                   {detail && (
                     <p className="mt-1 text-xs text-default-400">
@@ -204,12 +204,14 @@ export default function RunDetailDrawer({
                   {detail?.run.source_run_id && <p className="mt-1 text-xs text-default-600">原任务 {detail.run.source_run_id} · 结果仅适用于本次复测范围</p>}
                   {detail?.run.quality && (
                     <div className="mt-1 space-y-0.5 text-xs">
-                      <p>勾选 {detail.run.quality.selection.total} · 自动闸门 {detail.run.quality.gates.total} · 实际执行 {detail.run.quality.selection.executed + detail.run.quality.gates.executed}（含闸门 {detail.run.quality.gates.executed}） · 计分 {detail.run.assessed ?? 0}</p>
+                      <p>勾选 {detail.run.quality.selection.total} · 自动闸门 {detail.run.quality.gates.total} · 实际执行 {detail.run.quality.selection.executed + detail.run.quality.gates.executed}（含闸门 {detail.run.quality.gates.executed}） · 已判定 {detail.run.assessed ?? 0}/{detail.run.quality.scope_total}</p>
                       <p>勾选结果 · 通过 {detail.run.quality.selection.passed} · 失败 {detail.run.quality.selection.failed} · 证据不足 {detail.run.quality.selection.inconclusive} · 仅诊断 {detail.run.quality.selection.observation} · 未执行 {detail.run.quality.selection.unexecuted} · 豁免 {detail.run.quality.selection.exempt}</p>
                       {detail.run.quality.limitation && <p className="text-warning">{detail.run.quality.limitation}</p>}
                       {!!detail.run.quality.critical_failures?.length && <p className="text-danger">必过项失败 · {detail.run.quality.critical_failures.join("、")}</p>}
                       {!!detail.run.quality.performance_failures?.length && <p className="text-danger">性能不达标 · {detail.run.quality.performance_failures.join("、")}</p>}
                       {!!detail.run.quality.benchmark_request_failures?.length && <p className="text-danger">性能校准请求失败 · {detail.run.quality.benchmark_request_failures.join("、")}</p>}
+                      {!!detail.run.quality.cache_failures?.length && <p className="text-danger">缓存判据未通过 · {detail.run.quality.cache_failures.join("、")}</p>}
+                      {!!detail.run.quality.low_cache_observations?.length && <p className="text-warning">性能档缓存命中偏低（观察） · {detail.run.quality.low_cache_observations.join("、")}</p>}
                       {detail.run.quality.historical_review && <p className="text-default-500">历史只读复核 · 原评级 {detail.run.quality.original_grade}，依据留档证据重算评分</p>}
                     </div>
                   )}

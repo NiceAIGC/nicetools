@@ -2,6 +2,7 @@ package llmadmit
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,10 @@ import (
 type qualityRating struct {
 	Selection                caseCounts `json:"selection"`
 	Gates                    caseCounts `json:"gates"`
+	ScopeTotal               int        `json:"scope_total"`
+	APlusWithheld            bool       `json:"a_plus_withheld,omitempty"`
+	CacheFailures            []string   `json:"cache_failures,omitempty"`
+	LowCacheObservations     []string   `json:"low_cache_observations,omitempty"`
 	Scope                    string     `json:"scope"`
 	Inconclusive             int        `json:"inconclusive"`
 	Observation              int        `json:"observation"`
@@ -108,6 +113,15 @@ func (q qualityRating) notes() []string {
 	}
 	if len(q.BenchmarkRequestFailures) > 0 {
 		lines = append(lines, "性能校准请求失败 · "+strings.Join(q.BenchmarkRequestFailures, "、"))
+	}
+	if len(q.CacheFailures) > 0 {
+		lines = append(lines, "缓存判据未通过 · "+strings.Join(q.CacheFailures, "、"))
+	}
+	if len(q.LowCacheObservations) > 0 {
+		lines = append(lines, "性能档缓存命中偏低（观察） · "+strings.Join(q.LowCacheObservations, "、"))
+	}
+	if q.APlusWithheld {
+		lines = append(lines, "存在关键异常，暂不授予 A+")
 	}
 	if q.HistoricalReview {
 		lines = append(lines, "历史只读复核 · 原评级 "+q.OriginalGrade+"，按留档证据重算。TTFT P95 在原始样本齐全时重新计算")
@@ -284,6 +298,14 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 			result = "unexecuted"
 			projected[i].Status = suite.StatusSkipped
 		}
+		if row.Group == suite.GroupLatency {
+			if rate, ok := numberMetric(qualityMetrics(row.Metrics), "cache_hit_rate_percent"); ok && rate < 80 {
+				q.LowCacheObservations = append(q.LowCacheObservations, fmt.Sprintf("%s %.1f%%", row.CaseID, rate))
+			}
+		}
+		if row.Group == suite.GroupCache && result == suite.StatusFailed {
+			q.CacheFailures = append(q.CacheFailures, row.CaseID)
+		}
 		row.ResultStatus = result
 		row.AutomaticGate = isAutomaticGate(*row)
 		if row.AutomaticGate {
@@ -309,11 +331,20 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 		}
 	}
 	s := buildSummary(projected)
-	run.Passed, run.Assessed, run.PassRate = compliance(s)
+	run.Passed, run.Assessed, _ = compliance(s)
 	run.Failed = s.Failed
+	q.ScopeTotal = q.Selection.Total + q.Gates.Total
+	if q.Scope == "单项复测" {
+		q.ScopeTotal = q.Selection.Total
+	}
+	_, _, run.PassRate = scopeRating(s, q)
 	run.Grade = "—"
-	if run.Assessed > 0 {
+	if run.Assessed > 0 && q.ScopeTotal > 0 {
 		run.Grade = gradeForRate(run.PassRate)
+		if run.Grade == "A+" && (len(q.CriticalFailures)+len(q.PerformanceFailures)+len(q.BenchmarkRequestFailures)+len(q.CacheFailures) > 0) {
+			q.APlusWithheld = true
+			run.Grade = "—"
+		}
 	}
 	if q.HistoricalReview {
 		_, assessed, rate := compliance(original)
@@ -338,10 +369,12 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 		q.Limitation = "存在性能不达标，评级仅为本次通过率"
 	case run.Status != "" && run.Status != runSucceeded && run.Status != runFailed:
 		q.Limitation = "任务未完成，当前数据仅为阶段结果"
+	case len(q.CacheFailures) > 0:
+		q.Limitation = "存在缓存判据未通过，评级仅为本次范围通过率"
 	case len(q.BenchmarkRequestFailures) > 0:
 		q.Limitation = "存在性能校准请求失败，评级仅为本次通过率"
 	case q.Inconclusive > 0:
-		q.Limitation = "存在证据不足项，评级仅覆盖已判定用例"
+		q.Limitation = "存在证据不足项，已计入本次范围但未计为通过"
 	}
 	run.Quality = q
 	return s

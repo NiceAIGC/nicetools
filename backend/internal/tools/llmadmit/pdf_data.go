@@ -358,7 +358,19 @@ func perfVerdict(rows []performanceRow) (total, allPass int, failedByGate []int)
 	return total, allPass, failedByGate
 }
 
-// compliance 返回通过率（豁免与跳过不计入分母）。
+// scopeRating is the report rate. Unresolved rows remain part of the plan.
+func scopeRating(s summary, q *qualityRating) (passed, total int, rate float64) {
+	total = s.Total
+	if q != nil {
+		total = q.ScopeTotal
+	}
+	if total == 0 {
+		return s.Passed, 0, 0
+	}
+	return s.Passed, total, float64(s.Passed) * 100 / float64(total)
+}
+
+// compliance reproduces the former assessed-only rate for historical comparisons.
 func compliance(s summary) (passed, assessed int, rate float64) {
 	assessed = s.Passed + s.Failed
 	if assessed < 0 {

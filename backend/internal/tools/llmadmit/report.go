@@ -685,10 +685,11 @@ func renderMarkdown(rep report) string {
 	if channel == "" {
 		channel = "（未命名渠道）"
 	}
-	passed, assessed, rate := compliance(rep.Summary)
+	passed, total, rate := scopeRating(rep.Summary, rep.Quality)
+	assessed := rep.Summary.Passed + rep.Summary.Failed
 	rateText := "—"
 	if assessed > 0 {
-		rateText = fmt.Sprintf("%.1f%%（通过 %d / 考核 %d 项）", rate, passed, assessed)
+		rateText = fmt.Sprintf("%.1f%%（通过 %d / 范围 %d 项）", rate, passed, total)
 	}
 	fmt.Fprintf(&b, "| 项 | 值 |\n|---|---|\n| 任务 ID | `%s` |\n| 渠道 | %s |\n| 网关 | `%s` |\n| 模型 | `%s` |\n| 范围 | %s |\n| 通过率 | **%s** |\n| 评级 | **%s** |\n| 时段 | %s ~ %s (%s) |\n",
 		rep.Environment.TaskID, channel, rep.Environment.BaseURL, rep.Environment.Model, rep.Environment.PresetName, rateText, rep.Grade, rep.Environment.StartedAt, rep.Environment.EndedAt, rep.Environment.Timezone)
@@ -698,7 +699,7 @@ func renderMarkdown(rep report) string {
 	b.WriteString("\n")
 	if rep.Quality != nil {
 		n, gates := rep.Quality.Selection, rep.Quality.Gates
-		fmt.Fprintf(&b, "> 勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 计分 %d\n\n", n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed)
+		fmt.Fprintf(&b, "> 勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 已判定 %d/%d\n\n", n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed, total)
 		fmt.Fprintf(&b, "> 勾选结果 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d · 未执行 %d · 豁免 %d\n\n", n.Passed, n.Failed, n.Inconclusive, n.Observation, n.Unexecuted, n.Exempt)
 		for _, line := range rep.Quality.notes() {
 			fmt.Fprintf(&b, "> %s\n\n", line)
