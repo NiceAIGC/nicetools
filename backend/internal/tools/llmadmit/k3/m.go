@@ -64,7 +64,7 @@ func mCases() []suite.Case {
 		{ID: "M-48", Name: "联网搜索生效", Level: suite.LevelOptional, Capability: CapWebSearch, DefaultSkip: true, Run: m48WebSearch, Doc: suite.CaseDoc{Purpose: "验证声明的联网搜索能力。", Method: "enable_search=true 查询当天日期。", Expect: "200 且 content 非空；声明支持未生效判 P1，可选。", Ref: "§5.1 M-48"}},
 		{ID: "M-49", Name: "context_length 元信息", Level: suite.LevelRecord, Run: m49ContextLength, Doc: suite.CaseDoc{Purpose: "记录模型上下文窗口元信息。", Method: "GET /models 查目标模型 context_length。", Expect: "记录结果；请求/解析/缺模型失败不判负。", Ref: "§5.1 M-49"}},
 		{ID: "M-50", Name: "10k 输入延迟观测", Level: suite.LevelRecord, Run: m50Latency10k, Doc: suite.CaseDoc{Purpose: "建立 10k 输入延迟基线。", Method: "校准 10000 token，流式总结。", Expect: "记录 TTFT、业务 TTFT、TPOT、E2E，无通过线。", Ref: "§5.1 M-50"}},
-		{ID: "M-51", Name: "限流说明（书面回填）", Level: suite.LevelRecord, Run: m51RateLimitNote, Doc: suite.CaseDoc{Purpose: "收集供应商限流策略。", Method: "供应商书面回填。", Expect: "跳过运行，不计通过率；书面回填。", Ref: "§5.1 M-51"}},
+		{ID: "M-51", Name: "限流说明（书面回填）", Level: suite.LevelRecord, Run: m51RateLimitNote, Doc: suite.CaseDoc{Purpose: "收集供应商限流策略。", Method: "供应商书面回填。", Expect: "不发送请求。报告记为未执行，仍保留在勾选范围内。", Ref: "§5.1 M-51"}},
 		{ID: "M-53", Name: "冷门参数矩阵", Level: suite.LevelRecord, Run: m53ChatParamMatrix, Doc: suite.CaseDoc{Purpose: "确认没有专门用例覆盖的参数（penalty/seed/logprobs）与官方契约一致。", Method: "逐个参数单独发请求，记录 HTTP 状态；采样参数、effort、max_tokens、stream、JSON、tools 已由 F-08/M-12/M-15/M-05/M-01/M-16 等专门用例覆盖，此处不再重复。", Expect: "presence/frequency penalty 非 0 应 400；seed/logprobs 只记录，不设通过线。", Ref: "§2.1 官方契约锚点"}},
 		{ID: "M-54", Name: "Messages 协议", Level: suite.LevelRecord, Run: m54AnthropicProtocol, Doc: suite.CaseDoc{Purpose: "不少客户端走 Messages 协议，需明确网关是否支持及参数透传程度（历史：转换层静默丢视频块）。", Method: "优先 POST /v1/messages（兼容 /anthropic/v1/messages）+ temperature/top_p 变体，记录实际端点、状态码与响应结构。", Expect: "200 且结构为 message 类型（含 content[].text）记支持；404/405 记不支持；均不设通过线。", Ref: "§8.6 Messages 协议注意事项"}},
 		{ID: "M-58", Name: "工具闭环（非流式/流式）", Level: suite.LevelRequired, Run: m58ToolLoop, Doc: suite.CaseDoc{Purpose: "验证 tool_calls → tool 结果 → 最终回答的完整闭环，防止只能发起工具却不能回收结果。", Method: "首轮 tool_choice=required 获取 tool_call，回传 assistant tool_calls + role=tool 结果；分别以非流式、流式执行。", Expect: "两轮均 200；首轮含 id/name 的 tool_calls；回传后 content 非空且不再发起工具；必过。", Ref: "参考报告：工具闭环 stream=false/true"}},
@@ -75,7 +75,7 @@ func mCases() []suite.Case {
 		{ID: "M-55", Group: suite.GroupCache, Name: "缓存 1h 格式（Chat）", Level: suite.LevelRecord, Run: m55Cache1hChat, Doc: suite.CaseDoc{Purpose: "验证 Chat Completions 的 1h 缓存写入参数与响应计量字段（只测格式，不等待 1h）。", Method: "唯一前缀 + prompt_cache_options{mode=implicit,ttl=1h} 发一次请求。", Expect: "200；cache_write_tokens>0 且响应头 Msh-Usage-Cache-Write-Tokens-1h>0。", Ref: "§5.2 Cache Write / TTL"}},
 		{ID: "M-56", Group: suite.GroupCache, Name: "缓存 1h 格式（Responses）", Level: suite.LevelRecord, Run: m56Cache1hResponses, Doc: suite.CaseDoc{Purpose: "验证 Responses API 的 1h 缓存参数与 input_tokens_details 计量字段（只测格式）。", Method: "唯一前缀 + /v1/responses + prompt_cache_options{mode=implicit,ttl=1h} 发一次请求。", Expect: "200；input_tokens_details 有缓存计量，且响应头 Msh-Usage-Cache-Write-Tokens-1h>0。", Ref: "§5.2 Cache Write / TTL"}},
 		{ID: "M-57", Group: suite.GroupCache, Name: "缓存 1h 格式（Messages）", Level: suite.LevelRecord, Run: m57Cache1hMessages, Doc: suite.CaseDoc{Purpose: "验证 Messages 的顶层 cache_control 1h 参数与 cache_creation 计量字段（只测格式）。", Method: "唯一前缀 + 优先 /v1/messages（兼容 /anthropic/v1/messages）+ 顶层 cache_control{type=ephemeral,ttl=1h} 发一次请求。", Expect: "200；cache_creation_input_tokens>0 且 ephemeral_1h_input_tokens>0。", Ref: "§5.2 Cache Write / TTL"}},
-		{ID: "M-52", Name: "封禁说明（书面回填）", Level: suite.LevelRecord, Run: m52BanNote, Doc: suite.CaseDoc{Purpose: "收集供应商封禁策略。", Method: "供应商书面回填。", Expect: "跳过运行，不计通过率；书面回填。", Ref: "§5.1 M-52"}},
+		{ID: "M-52", Name: "封禁说明（书面回填）", Level: suite.LevelRecord, Run: m52BanNote, Doc: suite.CaseDoc{Purpose: "收集供应商封禁策略。", Method: "供应商书面回填。", Expect: "不发送请求。报告记为未执行，仍保留在勾选范围内。", Ref: "§5.1 M-52"}},
 		{ID: "M-B1", Name: "输出上限实测", Level: suite.LevelRequired, Run: mB1OutputCap, Doc: suite.CaseDoc{Purpose: "实测长输出上限与内容保真。", Method: "3000 行确定性 TSV 转 CSV，max_tokens=65536 流式。", Expect: "200 且输出是期望 CSV 精确前缀，并记录 completion 上限；必过。", Ref: "§5.2 M-B1"}},
 		{ID: "M-B2", Name: "视频理解体积上限（二分）", Level: suite.LevelRecord, Capability: CapVideo, DefaultSkip: true, Run: mB2VideoLimit, Doc: suite.CaseDoc{Purpose: "找出 base64 与 URL 两种视频输入方式下，模型仍能正确理解画面的最大文件体积；默认不测，勾选后作为重要指标。", Method: "以 1 MiB 为起点、100 MiB 为上限，二分探测；每个探测点发送红色视频并要求回答颜色，HTTP 200 且颜色正确才算通过。URL 400 unsupported 时记录不支持，不继续硬测。", Expect: "记录 base64/URL 体积上限、请求体大小与探测次数；不设 P0/P1 否决线。", Ref: "§5.2 M-B2 / §8.6"}},
 		{ID: "M-B3", Group: suite.GroupCache, Name: "缓存 5m TTL 曲线", Level: suite.LevelRequired, Run: mB3CacheTTL, Doc: suite.CaseDoc{Purpose: "验证默认 5m 缓存存活时间。", Method: "70k token 唯一前缀预热，显式 5m TTL，0/30/60/120/300 秒检查。", Expect: "30 秒及以后至少一次 cached 命中；必过。", Ref: "§5.2 M-B3"}},
@@ -1080,11 +1080,11 @@ func m57Cache1hMessages(c *suite.CaseCtx) suite.Outcome {
 }
 
 func m51RateLimitNote(c *suite.CaseCtx) suite.Outcome {
-	return suite.Outcome{Status: suite.StatusSkipped, Summary: "供应商书面回填说明项，不计通过率"}
+	return suite.Outcome{Status: suite.StatusSkipped, Summary: "供应商书面回填项，未发送请求，保留在报告范围内"}
 }
 
 func m52BanNote(c *suite.CaseCtx) suite.Outcome {
-	return suite.Outcome{Status: suite.StatusSkipped, Summary: "供应商书面回填说明项，不计通过率"}
+	return suite.Outcome{Status: suite.StatusSkipped, Summary: "供应商书面回填项，未发送请求，保留在报告范围内"}
 }
 
 // ---- 边界实测 ----
