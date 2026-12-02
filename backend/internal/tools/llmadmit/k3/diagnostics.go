@@ -43,7 +43,7 @@ func diagnosticSuite(s suite.Suite, id, name string, pro bool) suite.Suite {
 		case "M-39", "M-55", "M-56", "M-57":
 			caseID := c.ID
 			c.Run = func(ctx *suite.CaseCtx) suite.Outcome { return auditCache(ctx, caseID, pro) }
-			c.Doc.Expect = "分别记录字段缺失、零值、写入、命中与冲突。1h 测写入计量，留存时间待独立验证。"
+			c.Doc.Expect = "分别记录字段缺失、零值、写入、命中与冲突。1h 测分档首写及立即重发命中，留存时间待独立验证。"
 		case "M-30":
 			c.Run = withVideoOrder(c.Run, pro)
 			c.Doc.Method += " 声明支持视频时，以两段反序颜色视频验证跨帧理解。"
@@ -53,6 +53,30 @@ func diagnosticSuite(s suite.Suite, id, name string, pro bool) suite.Suite {
 		}
 		c.Doc.Ref = "准入协议与证据增强"
 	}
+	if pro {
+		for i := range s.Cases {
+			c := &s.Cases[i]
+			if CustomerEvidenceCase(c.ID) {
+				id, original := c.ID, c.Run
+				c.Run = func(ctx *suite.CaseCtx) suite.Outcome { return applyCustomerRating(original(ctx), id) }
+				switch id {
+				case "F-08":
+					c.Doc.Expect = "合法固定采样参数返回完整正文；偏离参数接受、忽略或拒绝单独记录。"
+				case "F-09":
+					c.Doc.Expect = "对照有效、旧开关被结构化拒绝或关闭请求仍有推理证据。仅缺推理字段待核实。"
+				case "M-04":
+					c.Doc.Expect = "输出用量不得超过 max_tokens=32（含推理）。预算内截断通过，超限失败，自然结束且未超限待核实。"
+				case "M-19":
+					c.Doc.Expect = "若 auto 返回调用，须为已声明工具，含 ID、有效 JSON 参数及 tool_calls 完成原因。直接回答待核实。"
+				case "M-25":
+					c.Doc.Expect = "匹配 ID 的工具错误回传后返回完整最终正文；旧合成历史缺少推理导致无法归因的响应待核实。"
+				case "M-43":
+					c.Doc.Expect = "拒绝无效模型，畸形 messages 返回结构化参数错误。限流、服务错误或无法归因的回包待核实。"
+				}
+			}
+		}
+	}
+	s.Cases = append(s.Cases, customerRegressionCases(pro)...)
 	return s
 }
 

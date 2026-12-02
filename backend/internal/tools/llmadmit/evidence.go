@@ -97,6 +97,9 @@ func (m *Module) caseEvidence(c *gin.Context) {
 	rows := []CaseResult{row}
 	scoreRun(&run, rows)
 	row = rows[0]
+	if row.ReviewReason != "" {
+		row.Summary = row.ReviewReason + "；" + row.Summary
+	}
 	metrics := performanceMetrics(row.Group, row.CaseID, qualityMetrics(row.Metrics), row.ScoreStatus)
 	var raw []suite.Evidence
 	_ = json.Unmarshal([]byte(row.Evidence), &raw)

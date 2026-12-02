@@ -118,6 +118,7 @@ export interface CaseRow {
   name: string;
   level: string;
   status: "pending" | "running" | "passed" | "failed" | "exempt" | "skipped";
+  review_reason?: string;
   result_status?: "passed" | "failed" | "exempt" | "unexecuted" | "observation" | "inconclusive";
   automatic_gate?: boolean;
   score_status?: "passed" | "failed" | "inconclusive" | "observation";

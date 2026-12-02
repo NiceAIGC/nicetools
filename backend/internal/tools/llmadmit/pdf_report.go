@@ -162,7 +162,7 @@ func (w *pdfWriter) verdictPanel(rep report) {
 		counts := fmt.Sprintf("勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 已判定 %d/%d",
 			n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed, total)
 		w.drawText(w.clipUnits(counts, leftW/6.7), leftX, top+33, 6.7, colorBody)
-		w.drawText(fmt.Sprintf("勾选结果 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d",
+		w.drawText(fmt.Sprintf("勾选结果 · 通过 %d · 失败 %d · 待核实 %d · 仅诊断 %d",
 			n.Passed, n.Failed, n.Inconclusive, n.Observation), leftX, top+45, 6.7, colorMuted)
 		w.drawText(fmt.Sprintf("未执行 %d · 豁免 %d", n.Unexecuted, n.Exempt), leftX, top+56, 6.7, colorMuted)
 	}

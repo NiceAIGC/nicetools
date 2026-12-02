@@ -573,10 +573,14 @@ func reportRows(rows []CaseResult, baseURL string, masked bool, docs map[string]
 		if group == "" {
 			group = "legacy-unknown"
 		}
+		note := row.Summary
+		if row.ReviewReason != "" {
+			note = row.ReviewReason + "；" + note
+		}
 		cr := caseRow{
 			CaseID: row.CaseID, Group: group, GroupLabel: groupLabel(group),
 			Name: row.Name, Level: row.Level, LevelNote: levelNote(row.Level),
-			Status: row.Status, ResultStatus: row.ResultStatus, AutomaticGate: row.AutomaticGate, ScoreStatus: row.ScoreStatus, Summary: row.Summary, HTTPStatus: row.HTTPStatus,
+			Status: row.Status, ResultStatus: row.ResultStatus, AutomaticGate: row.AutomaticGate, ScoreStatus: row.ScoreStatus, Summary: note, HTTPStatus: row.HTTPStatus,
 			RequestID: row.RequestID, DurationMs: row.DurationMs, Retries: row.Retries,
 			Doc:     docs[row.CaseID],
 			Metrics: optionalReportJSON(row.Metrics), Defects: optionalReportJSON(row.Defects),
@@ -700,7 +704,7 @@ func renderMarkdown(rep report) string {
 	if rep.Quality != nil {
 		n, gates := rep.Quality.Selection, rep.Quality.Gates
 		fmt.Fprintf(&b, "> 勾选 %d · 自动闸门 %d · 实际执行 %d（含闸门 %d） · 已判定 %d/%d\n\n", n.Total, gates.Total, n.Executed+gates.Executed, gates.Executed, assessed, total)
-		fmt.Fprintf(&b, "> 勾选结果 · 通过 %d · 失败 %d · 证据不足 %d · 仅诊断 %d · 未执行 %d · 豁免 %d\n\n", n.Passed, n.Failed, n.Inconclusive, n.Observation, n.Unexecuted, n.Exempt)
+		fmt.Fprintf(&b, "> 勾选结果 · 通过 %d · 失败 %d · 待核实 %d · 仅诊断 %d · 未执行 %d · 豁免 %d\n\n", n.Passed, n.Failed, n.Inconclusive, n.Observation, n.Unexecuted, n.Exempt)
 		for _, line := range rep.Quality.notes() {
 			fmt.Fprintf(&b, "> %s\n\n", line)
 		}

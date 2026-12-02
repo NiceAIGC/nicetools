@@ -268,6 +268,12 @@ func scoreRun(run *Run, rows []CaseResult) summary {
 	for i := range rows {
 		row := &rows[i]
 		status, reviewed := reviewCase(*run, *row)
+		if row.Status == suite.StatusSkipped && run.Suite == k3.ProV22SuiteID && k3.CustomerEvidenceCase(row.CaseID) {
+			if result, reason := k3.RateArchivedCustomerEvidence(row.CaseID, row.Evidence); result != "" {
+				status, reviewed = result, true
+				row.ReviewReason = reason
+			}
+		}
 		if reviewed {
 			q.HistoricalReview = true
 			row.ScoreStatus = status

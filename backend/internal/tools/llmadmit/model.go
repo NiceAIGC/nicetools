@@ -84,6 +84,7 @@ type CaseResult struct {
 	Name          string     `json:"name"`
 	Level         string     `json:"level"`
 	Status        string     `gorm:"index" json:"status"`
+	ReviewReason  string     `gorm:"-" json:"review_reason,omitempty"`
 	ResultStatus  string     `gorm:"-" json:"result_status,omitempty"`
 	AutomaticGate bool       `gorm:"-" json:"automatic_gate,omitempty"`
 	ScoreStatus   string     `gorm:"-" json:"score_status,omitempty"`

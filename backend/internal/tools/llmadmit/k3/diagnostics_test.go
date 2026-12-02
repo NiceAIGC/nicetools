@@ -231,8 +231,13 @@ func TestDiagnosticVideoOrderPreservesColorVerdict(t *testing.T) {
 
 func TestDiagnosticStandardsKeepSameCaseIDs(t *testing.T) {
 	for _, pair := range [][2]suite.Suite{{Suite(), K3V2Suite()}, {ProV21Suite(), ProV22Suite()}} {
-		if pair[0].ID == pair[1].ID || len(pair[0].Cases) != len(pair[1].Cases) {
+		if pair[0].ID == pair[1].ID || len(pair[1].Cases) != len(pair[0].Cases)+2 {
 			t.Fatal("version identity or case count changed")
+		}
+		for _, added := range pair[1].Cases[len(pair[0].Cases):] {
+			if !added.DefaultSkip {
+				t.Fatalf("new customer case must be opt-in: %s", added.ID)
+			}
 		}
 		for i, c := range pair[0].Cases {
 			next := pair[1].Cases[i]

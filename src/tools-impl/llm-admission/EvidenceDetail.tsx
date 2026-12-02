@@ -87,7 +87,7 @@ export default function EvidenceDetail({ runId, row }: { runId: string; row: Cas
                 <tbody>{data.performance.map((item) => <tr key={item.label} className="border-b border-default-100">
                   <th scope="row" className="p-2 font-medium">{item.label}</th><td className="p-2 tabular-nums">{item.actual}</td><td className="p-2 tabular-nums">{item.target}</td>
                   <td className={item.status === "failed" ? "p-2 text-danger" : item.status === "passed" ? "p-2 text-success" : "p-2 text-default-500"}>
-                    {({passed: "通过", failed: "未通过", inconclusive: "证据不足", unexecuted: "未执行", exempt: "豁免", observation: "仅诊断"} as Record<string, string>)[item.status]}
+                    {({passed: "通过", failed: "未通过", inconclusive: "待核实", unexecuted: "未执行", exempt: "豁免", observation: "仅诊断"} as Record<string, string>)[item.status]}
                   </td>
                 </tr>)}</tbody>
               </table>
