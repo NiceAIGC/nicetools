@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -29,7 +31,13 @@ func (c *Client) ChatStreamAudit(ctx context.Context, target Target, body map[st
 	if err != nil {
 		return CallResult{ErrKind: "client", ErrMsg: err.Error()}
 	}
-	return c.doChat(ctx, target, bytes.NewReader(payload), int64(len(payload)), true, TimeoutNormal, true)
+	r := c.doChat(ctx, target, bytes.NewReader(payload), int64(len(payload)), true, TimeoutNormal, true)
+	r.RequestSHA = fmt.Sprintf("%x", sha256.Sum256(payload))
+	return r
+}
+
+func (c *Client) ReplayChat(ctx context.Context, target Target, payload []byte, stream bool, timeout time.Duration) CallResult {
+	return c.doChat(ctx, target, bytes.NewReader(payload), int64(len(payload)), stream, timeout, stream)
 }
 
 func readAuditedSSE(body io.Reader, cancel context.CancelFunc, r *CallResult, start time.Time) {

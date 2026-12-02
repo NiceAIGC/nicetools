@@ -416,12 +416,10 @@ func (m *Module) runDetail(c *gin.Context) {
 		return
 	}
 	rows = reconcileRunRows(run, rows)
+	scoreRun(&run, rows)
 	for i := range rows {
 		rows[i].Evidence = ""
 	}
-
-	// annotateRuns 修改的是切片元素，单独给当前 run 打分。
-	scoreRun(&run, rows)
 	if m.runner != nil {
 		m.runner.attachProgress([]Run{run})
 		run.Progress = m.runner.progressFor(run.ID)

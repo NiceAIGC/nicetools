@@ -2,6 +2,8 @@ package k3
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"nicetools/backend/internal/tools/llmadmit/suite"
@@ -33,6 +35,32 @@ func bScenarios() []bScenario {
 	}
 }
 
+// BenchmarkTargets exposes the existing thresholds when an archived report did
+// not record its targets, for example when calibration could not start the load.
+func BenchmarkTargets(id string) map[string]any {
+	for _, sc := range bScenarios() {
+		if sc.id == id {
+			return sc.thresholds()
+		}
+	}
+	return nil
+}
+
+func (sc bScenario) thresholds() map[string]any {
+	metrics := map[string]any{}
+	metrics["target_ttft_p50_ms"] = sc.ttftP50Max
+	metrics["target_ttft_p95_ms"] = sc.ttftP95Max
+	metrics["target_e2e_p90_ms"] = sc.e2eP90
+	metrics["target_tpot_p50_ms"] = 22
+	metrics["target_tpot_p95_ms"] = 36
+	metrics["target_success_rate_percent"] = 95
+	metrics["target_error_rate_percent"] = 5
+	metrics["target_itl_p95_ms"] = 80
+	metrics["output_budget_tokens"] = benchmarkMaxTokens
+	metrics["target_uncontrolled_requests"] = 0
+	return metrics
+}
+
 // bLoadCases 返回性能基准场景（8 个语料梯度），属于 latency 分组。
 func bLoadCases() []suite.Case {
 	cases := make([]suite.Case, 0, len(bScenarios()))
@@ -58,14 +86,28 @@ const benchmarkMaxTokens = 4096
 
 // bRunScenario 跑一个基准场景：先测最小推理延迟基线，再发满样本聚合全部分位指标。
 func bRunScenario(c *suite.CaseCtx, sc bScenario) suite.Outcome {
-	prompt, actualTokens, err := fillPrompt(c, sc.tokens)
+	prompt, actualTokens, calibration, err := fillPromptEvidence(c, sc.tokens)
 	if err != nil {
-		return pendingAudit(sc.id + " 输入校准失败：" + err.Error())
+		metrics := sc.thresholds()
+		metrics["minimum_samples"] = sc.samples
+		metrics["benchmark_evidence_version"] = 1
+		last := calibration[len(calibration)-1].Result
+		if (last.HTTPStatus >= 400 || last.ErrKind != "") && c.Err() == nil && !sControlled(c) {
+			reason := benchmarkRequestFailure(last)
+			return sFailure(sc.id+" 输入校准请求失败："+reason, metrics, calibration, []suite.Defect{{
+				Level: "P1", Expect: "校准请求成功并返回 Usage", Actual: reason, Attribution: "gateway",
+			}})
+		}
+		metrics["assessment"] = "inconclusive"
+		return suite.Outcome{Status: suite.StatusSkipped, Summary: sc.id + " 输入校准证据不足：" + err.Error(), Metrics: metrics, Evidence: calibration}
 	}
 	started := time.Now()
-	minTTFT := bMinLatency(c)
+	minTTFT, baseline := bMinLatency(c)
+	calibration = append(calibration, baseline...)
 	if sControlled(c) {
-		return pendingAudit(sc.id + " 样本采集已中止")
+		metrics := sc.thresholds()
+		metrics["assessment"] = "inconclusive"
+		return suite.Outcome{Status: suite.StatusSkipped, Summary: sc.id + " 样本采集已中止", Metrics: metrics, Evidence: calibration}
 	}
 	samples, stopped := sRequests(c, sc.concurrency, sc.samples, func(i int) (string, map[string]any) {
 		body := map[string]any{
@@ -80,16 +122,10 @@ func bRunScenario(c *suite.CaseCtx, sc bScenario) suite.Outcome {
 	metrics["minimum_samples"] = sc.samples
 	metrics["duration_ms"] = time.Since(started).Milliseconds()
 	metrics["min_latency_p50_ms"] = minTTFT
-	metrics["target_ttft_p50_ms"] = sc.ttftP50Max
-	metrics["target_ttft_p95_ms"] = sc.ttftP95Max
-	metrics["target_e2e_p90_ms"] = sc.e2eP90
-	metrics["target_tpot_p50_ms"] = 22
-	metrics["target_tpot_p95_ms"] = 36
-	metrics["target_success_rate_percent"] = 95
-	metrics["target_error_rate_percent"] = 5
-	metrics["target_itl_p95_ms"] = 80
-	metrics["output_budget_tokens"] = benchmarkMaxTokens
-	metrics["target_uncontrolled_requests"] = 0
+	for key, value := range sc.thresholds() {
+		metrics[key] = value
+	}
+	evidence = append(calibration, evidence...)
 	bEnrichMetrics(metrics, samples, minTTFT)
 
 	var defects []suite.Defect
@@ -129,6 +165,21 @@ func bRunScenario(c *suite.CaseCtx, sc bScenario) suite.Outcome {
 		}
 	}
 	summary := fmt.Sprintf("%s：成功率 %.1f%%，有效 TTFT/E2E %d/%d，TPOT %d/%d", sc.label, successRate, valid, len(samples), tpotSamples, valid)
+	reasons := map[string]int{}
+	for _, sample := range samples {
+		if !validBenchmarkResponse(sample.result) {
+			reasons[benchmarkRequestFailure(sample.result)]++
+		}
+	}
+	if len(reasons) > 0 {
+		metrics["request_failures"] = reasons
+		parts := make([]string, 0, len(reasons))
+		for reason, count := range reasons {
+			parts = append(parts, fmt.Sprintf("%s × %d", reason, count))
+		}
+		slices.Sort(parts)
+		summary += "；" + strings.Join(parts, "、")
+	}
 	if len(defects) > 0 {
 		return sFailure(sc.id+" 未达标："+summary, metrics, evidence, defects)
 	}
@@ -142,21 +193,40 @@ func bRunScenario(c *suite.CaseCtx, sc bScenario) suite.Outcome {
 	return pass(sc.id+" 达标："+summary, metrics, evidence...)
 }
 
+func benchmarkRequestFailure(r suite.CallResult) string {
+	if r.HTTPStatus >= 400 {
+		return fmt.Sprintf("HTTP %d", r.HTTPStatus)
+	}
+	if r.ErrKind != "" {
+		message := strings.ToLower(r.ErrMsg)
+		if strings.Contains(message, "timeout") || strings.Contains(message, "deadline exceeded") || strings.Contains(message, "超时") {
+			return "请求超时"
+		}
+		return "请求错误（" + r.ErrKind + "）"
+	}
+	if r.StreamAudit == nil || !r.StreamAudit.Done || !r.StreamAudit.Finished || len(r.StreamAudit.Issues) > 0 {
+		return "流式响应不完整"
+	}
+	return "缺少有效正文"
+}
+
 // bMinLatency 测最小推理延迟基线：短 prompt + max_tokens=8，取 TTFT 中位数。
 // 这一项代表「网关 + 模型固定开销」，净 PreFill = TTFT − 该基线。
-func bMinLatency(c *suite.CaseCtx) float64 {
+func bMinLatency(c *suite.CaseCtx) (float64, []suite.Evidence) {
 	values := make([]float64, 0, bMinSamples())
+	evidence := make([]suite.Evidence, 0, bMinSamples())
 	for i := 0; i < bMinSamples(); i++ {
 		if sControlled(c) {
 			break
 		}
 		body := map[string]any{"messages": userMsg("Hi"), "max_tokens": 8, "stream": true, "stream_options": map[string]any{"include_usage": true}}
-		r, _ := chat(c, body)
+		r, retries := chat(c, body)
+		evidence = append(evidence, ev(fmt.Sprintf("最小延迟基线 %d", i+1), body, r, retries))
 		if r.HTTPStatus == 200 && r.ErrKind == "" && r.TTFTMs > 0 {
 			values = append(values, float64(r.TTFTMs))
 		}
 	}
-	return suite.Percentile(values, 50)
+	return suite.Percentile(values, 50), evidence
 }
 
 // bEnrichMetrics 汇总 B 档全部分位与用量指标（延迟、吞吐、ITL、缓存、Token/请求）。

@@ -111,9 +111,9 @@ func (a cacheAudit) summary() string {
 }
 
 func auditCache(c *suite.CaseCtx, caseID string, pro bool) suite.Outcome {
-	prefix, err := cachedPrefix(c, 2048)
+	prefix, _, calibration, err := fillPromptEvidence(c, 2048)
 	if err != nil {
-		return pendingAudit("缓存前缀校准失败")
+		return pendingAudit("缓存前缀校准失败，未取得可用输入计量", calibration...)
 	}
 	ttl := "1h"
 	if caseID == "M-39" {
@@ -124,10 +124,9 @@ func auditCache(c *suite.CaseCtx, caseID string, pro bool) suite.Outcome {
 	var notes []string
 	var conflicts []string
 	var invalidEnvelope []string
-	required := 1
-	if caseID == "M-39" {
-		required = 2
-	}
+	// All three wire protocols observe a first write and immediate replay.
+	// The 1h retention duration still requires a separate idle test.
+	const required = 2
 	for i := 0; i < required; i++ {
 		if sControlled(c) || c.Err() != nil {
 			break
@@ -201,5 +200,15 @@ func auditCache(c *suite.CaseCtx, caseID string, pro bool) suite.Outcome {
 	if number(samples[0].Write1h) == 0 {
 		return finish(pendingAudit("未取得正的 1h 分档写入证据；"+details, evidence...))
 	}
-	return finish(pass("已观测到 1h 分档写入计量，留存时长待验证；"+details, nil, evidence...))
+	if number(samples[1].Read) == 0 {
+		return finish(pendingAudit("已取得 1h 首写，但未取得立即重发的正命中；"+details, evidence...))
+	}
+	replay := samples[1]
+	if number(replay.Write) > 0 || number(replay.Write5m) > 0 || number(replay.Write1h) > 0 {
+		return finish(pendingAudit("立即重发已命中但同时出现新写入；"+details, evidence...))
+	}
+	if replay.Write == nil && (replay.Write1h == nil || replay.Write5m == nil) {
+		return finish(pendingAudit("已观测到立即命中，但回包未明确记录有无新写入；"+details, evidence...))
+	}
+	return finish(pass("已取得 1h 首写和立即重发命中；留存时长待验证；"+details, nil, evidence...))
 }

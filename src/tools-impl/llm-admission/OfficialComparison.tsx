@@ -11,9 +11,12 @@ function Observation({ title, sample }: { title: string; sample: ComparisonSampl
     <div className="min-w-0 rounded-small bg-default-50 px-3 py-2">
       <h5 className="font-semibold">{title}</h5>
       <p>HTTP {sample.http || "—"}{sample.error && ` · ${sample.error === "transport" ? "连接或超时" : "解析异常"}`} · 结束原因 {sample.finish ?? "—"}</p>
-      <p>标准响应结构 {yesNo(sample.envelope)} · 有正文 {yesNo(sample.content_present)}</p>
+      <p>标准响应结构 {yesNo(sample.envelope)} · 有正文 {yesNo(sample.content_present)}{sample.stream_complete !== undefined && ` · SSE 完整 ${yesNo(sample.stream_complete)}`}</p>
       {sample.json_valid !== undefined && <p>JSON 有效 {yesNo(sample.json_valid)} · 指定字段和值正确 {yesNo(sample.expected_fields)}</p>}
+      {sample.probe_rejected !== undefined && <p>明确拒绝本次参数 {yesNo(sample.probe_rejected)}</p>}
+      {sample.rejection_cause && <p>拒绝原因 {sample.rejection_cause}</p>}
       <p className="tabular-nums">Token：输入 {sample.prompt ?? "—"} · 输出 {sample.completion ?? "—"} · 总计 {sample.total ?? "—"}</p>
+      {(sample.cache_read !== undefined || sample.cache_write !== undefined) && <p>缓存 Token：读取 {sample.cache_read ?? "—"} · 写入 {sample.cache_write ?? "—"}</p>}
     </div>
   );
 }
@@ -22,23 +25,31 @@ export default function OfficialComparison({ runID, caseID, open }: { runID: str
   const [plan, setPlan] = useState<ComparisonPlan>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState("");
   useEffect(() => {
     if (!open) return;
     let current = true;
     setError("");
     getOfficialComparison(runID, caseID)
-      .then((value) => { if (current) setPlan(value); })
+      .then((value) => {
+        if (current) {
+          setPlan(value);
+          const eligible = value.requests?.filter((request) => !request.reason) ?? [];
+          setSelected(eligible.length === 1 ? eligible[0].id : "");
+        }
+      })
       .catch((err: Error) => { if (current) setError(err.message); });
     return () => { current = false; };
   }, [runID, caseID, open]);
 
   if (!open) return null;
+  const request = plan?.requests?.find((item) => item.id === selected && !item.reason);
   const run = async () => {
-    if (busy || !plan?.eligible || !plan.configured) return;
+    if (busy || !plan?.eligible || !plan.configured || !request) return;
     setBusy(true);
     setError("");
     try {
-      const latest = await startOfficialComparison(runID, caseID);
+      const latest = await startOfficialComparison(runID, caseID, request.id);
       setPlan({ ...plan, latest });
     } catch (err) {
       setError((err as Error).message);
@@ -59,8 +70,18 @@ export default function OfficialComparison({ runID, caseID, open }: { runID: str
           <div><dt className="inline">官方模型 </dt><dd className="inline font-mono">{plan.official_model || "—"}</dd></div>
         </dl>
         {plan.reason && <p className="text-default-700">{plan.reason}</p>}
+        {!!plan.requests?.length && <label className="block space-y-1">
+          <span>留档请求</span>
+          <select className="block w-full rounded-small border border-default-200 bg-content1 px-2 py-1" value={selected} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
+            <option value="">请选择一条请求</option>
+            {plan.requests.map((item, i) => <option key={item.id} value={item.id} disabled={!!item.reason}>
+              {i + 1}. {item.label || "原始请求"}{item.reason ? ` · ${item.reason}` : ` · ${item.protocol}${item.stream ? " SSE" : ""}`}
+            </option>)}
+          </select>
+        </label>}
+        {request && <p>供应商与官方各发 1 次，原请求输出上限 {request.max_tokens} Token。</p>}
         {plan.eligible && plan.configured && <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" color="primary" variant="flat" isLoading={busy} onPress={run}>运行对照</Button>
+          <Button size="sm" color="primary" variant="flat" isLoading={busy} isDisabled={!request} onPress={run}>运行对照</Button>
         </div>}
       </>}
       {error && <p role="alert" className="text-danger">{error}</p>}

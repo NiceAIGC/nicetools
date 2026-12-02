@@ -66,12 +66,17 @@ export interface Run {
     selection: CaseCounts;
     gates: CaseCounts;
     scope: string;
+    scope_total: number;
+    a_plus_withheld?: boolean;
+    cache_failures?: string[];
+    low_cache_observations?: string[];
     inconclusive: number;
     observation: number;
     unexecuted: number;
     exempt: number;
     critical_failures?: string[];
     performance_failures?: string[];
+    benchmark_request_failures?: string[];
     original_grade?: string;
     historical_review?: boolean;
     limitation?: string;
@@ -113,6 +118,7 @@ export interface CaseRow {
   name: string;
   level: string;
   status: "pending" | "running" | "passed" | "failed" | "exempt" | "skipped";
+  review_reason?: string;
   result_status?: "passed" | "failed" | "exempt" | "unexecuted" | "observation" | "inconclusive";
   automatic_gate?: boolean;
   score_status?: "passed" | "failed" | "inconclusive" | "observation";
@@ -159,6 +165,7 @@ export interface CaseEvidenceItem {
   response_headers?: Record<string, string>;
   http_status: number;
   finish_reason?: string;
+  failure_reason?: string;
   duration_ms?: number;
   retries?: number;
 }
@@ -170,6 +177,7 @@ export interface CaseEvidence {
   doc: { purpose: string; method: string; expect: string; ref: string };
   defects: { level: string; expect: string; actual: string; attribution: string }[];
   explanation: string;
+  performance?: { label: string; actual: string; target: string; status: string }[];
   evidence: CaseEvidenceItem[];
 }
 
@@ -260,9 +268,14 @@ export type ComparisonSample = {
   finish?: string;
   json_valid?: boolean;
   expected_fields?: boolean;
+  probe_rejected?: boolean;
+  rejection_cause?: string;
   prompt?: number;
   completion?: number;
   total?: number;
+  cache_read?: number;
+  cache_write?: number;
+  stream_complete?: boolean;
 };
 
 export type OfficialComparisonResult = {
@@ -273,6 +286,7 @@ export type OfficialComparisonResult = {
   official: ComparisonSample;
   differences: string[];
   request_sha256: string;
+  protocol?: string;
 };
 
 export type ComparisonPlan = {
@@ -282,6 +296,7 @@ export type ComparisonPlan = {
   case_name: string;
   supplier_model: string;
   official_model?: string;
+  requests?: { id: string; label: string; protocol: string; stream: boolean; max_tokens: number; reason?: string }[];
   latest?: OfficialComparisonResult;
 };
 
@@ -291,5 +306,5 @@ const comparisonPath = (runID: string, caseID: string) =>
 export const getOfficialComparison = (runID: string, caseID: string) =>
   toolApi<ComparisonPlan>(ID, comparisonPath(runID, caseID));
 
-export const startOfficialComparison = (runID: string, caseID: string) =>
-  toolApi<OfficialComparisonResult>(ID, comparisonPath(runID, caseID), json("POST", { confirm: true }));
+export const startOfficialComparison = (runID: string, caseID: string, requestID: string) =>
+  toolApi<OfficialComparisonResult>(ID, comparisonPath(runID, caseID), json("POST", { confirm: true, request_id: requestID }));

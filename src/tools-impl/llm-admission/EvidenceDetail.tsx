@@ -81,6 +81,17 @@ export default function EvidenceDetail({ runId, row }: { runId: string; row: Cas
               <p className="mt-1 text-sm text-default-600">{data.explanation}</p>
               {data.doc.expect && <p className="mt-1 text-xs text-default-400">判据：{data.doc.expect}</p>}
             </div>
+            {!!data.performance?.length && <div className="overflow-auto">
+              <table className="w-full text-left text-xs">
+                <thead><tr className="border-b border-default-200"><th className="p-2">指标</th><th className="p-2">实测</th><th className="p-2">标准</th><th className="p-2">结果</th></tr></thead>
+                <tbody>{data.performance.map((item) => <tr key={item.label} className="border-b border-default-100">
+                  <th scope="row" className="p-2 font-medium">{item.label}</th><td className="p-2 tabular-nums">{item.actual}</td><td className="p-2 tabular-nums">{item.target}</td>
+                  <td className={item.status === "failed" ? "p-2 text-danger" : item.status === "passed" ? "p-2 text-success" : "p-2 text-default-500"}>
+                    {({passed: "通过", failed: "未通过", inconclusive: "待核实", unexecuted: "未执行", exempt: "豁免", observation: "仅诊断"} as Record<string, string>)[item.status]}
+                  </td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
             <div className="flex flex-wrap gap-2">
               <CopyButton text={allText} label="复制全部" />
               {data.evidence.map((item, i) => (
@@ -96,7 +107,8 @@ export default function EvidenceDetail({ runId, row }: { runId: string; row: Cas
                 <div key={`${item.label}-${i}`} className="rounded-medium border border-default-200">
                   <div className="flex flex-wrap items-center gap-2 border-b border-default-200 bg-default-50 px-3 py-2">
                     <span className="text-sm font-medium">{item.label || `请求 ${i + 1}`}</span>
-                    <Chip size="sm" variant="flat">HTTP {item.http_status}</Chip>
+                    <Chip size="sm" variant="flat" color={item.failure_reason ? "danger" : "default"}>{item.http_status ? "HTTP " + item.http_status : "无 HTTP 响应"}</Chip>
+                    {item.failure_reason && <span className="break-all text-xs text-danger">{item.failure_reason}</span>}
                     {item.finish_reason && <Chip size="sm" variant="flat">finish: {item.finish_reason}</Chip>}
                     {item.duration_ms ? <span className="text-xs text-default-400">{item.duration_ms}ms</span> : null}
                   </div>

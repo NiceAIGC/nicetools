@@ -265,7 +265,7 @@ func statusLabel(status string) string {
 	case "observation":
 		return "仅诊断"
 	case "inconclusive":
-		return "证据不足"
+		return "待核实"
 	case "running":
 		return "运行中"
 	default:
