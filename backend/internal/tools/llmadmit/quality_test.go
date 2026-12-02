@@ -122,3 +122,22 @@ func TestPerformanceSummaryDoesNotPromoteMissingEvidence(t *testing.T) {
 		t.Fatal("missing timing and usage must not pass")
 	}
 }
+
+func TestReportKeepsCalibrationFailureWithoutTimingSamples(t *testing.T) {
+	run := Run{Suite: "k3.1-pro-v2.2", Status: runSucceeded}
+	rows := []CaseResult{{CaseID: "B-4K", Group: suite.GroupLatency, Level: "P2", Status: suite.StatusSkipped,
+		Summary: "B-4K 输入校准失败：校准请求失败: HTTP 403 Forbidden"}}
+	rep := (&Module{}).buildReport(run, rows, true, "")
+	perf, _ := collectPerformance(rep.Cases)
+	if rep.Summary.Failed != 1 || len(perf) != 1 || perf[0].status != suite.StatusFailed {
+		t.Fatalf("historical HTTP failure missing: %+v %+v", rep.Summary, perf)
+	}
+	checks := performanceChecks(perf[0].metrics, perf[0].status)
+	if len(checks) != 6 || checks[0].Actual != "无有效样本" || checks[0].Target != "≤ 2500 ms" {
+		t.Fatalf("missing targets: %+v", checks)
+	}
+	md := renderMarkdown(rep)
+	if !strings.Contains(md, "HTTP 403") || !strings.Contains(md, "性能 SLA 未达标") || !strings.Contains(md, "无有效样本") {
+		t.Fatalf("performance Markdown omitted failure evidence or targets: %s", md)
+	}
+}

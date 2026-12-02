@@ -2,10 +2,12 @@ package llmadmit
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"nicetools/backend/internal/module"
 	"nicetools/backend/internal/service"
@@ -20,6 +22,7 @@ type caseEvidenceItem struct {
 	Response        string            `json:"response"`
 	ResponseHeaders map[string]string `json:"response_headers,omitempty"`
 	HTTPStatus      int               `json:"http_status"`
+	FailureReason   string            `json:"failure_reason,omitempty"`
 	FinishReason    string            `json:"finish_reason,omitempty"`
 	DurationMs      int64             `json:"duration_ms,omitempty"`
 	Retries         int               `json:"retries,omitempty"`
@@ -32,6 +35,7 @@ type caseEvidenceResult struct {
 	Doc         suite.CaseDoc      `json:"doc"`
 	Defects     []suite.Defect     `json:"defects"`
 	Explanation string             `json:"explanation"`
+	Performance []performanceCheck `json:"performance,omitempty"`
 	Evidence    []caseEvidenceItem `json:"evidence"`
 }
 
@@ -59,9 +63,22 @@ func (m *Module) caseEvidence(c *gin.Context) {
 		return
 	}
 	var row CaseResult
-	if err := m.db.Where("run_id = ? AND case_id = ?", run.ID, c.Param("cid")).First(&row).Error; err != nil {
-		module.Fail(c, service.Problem(404, "用例不存在"))
-		return
+	caseID := c.Param("cid")
+	if err := m.db.Where("run_id = ? AND case_id = ?", run.ID, caseID).First(&row).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			module.Fail(c, service.DBError(err))
+			return
+		}
+		for _, selected := range reconcileRunRows(run, nil) {
+			if selected.CaseID == caseID {
+				row = selected
+				break
+			}
+		}
+		if row.CaseID == "" {
+			module.Fail(c, service.Problem(404, "用例不存在"))
+			return
+		}
 	}
 	doc := suite.CaseDoc{}
 	if m.runner != nil {
@@ -69,15 +86,29 @@ func (m *Module) caseEvidence(c *gin.Context) {
 			for _, cs := range s.Cases {
 				if cs.ID == row.CaseID {
 					doc = cs.Doc
+					if row.Group == "" {
+						row.Group = cs.Group
+					}
 					break
 				}
 			}
 		}
 	}
+	rows := []CaseResult{row}
+	scoreRun(&run, rows)
+	row = rows[0]
+	metrics := performanceMetrics(row.Group, row.CaseID, qualityMetrics(row.Metrics), row.ScoreStatus)
 	var raw []suite.Evidence
 	_ = json.Unmarshal([]byte(row.Evidence), &raw)
 	items := make([]caseEvidenceItem, 0, len(raw))
 	for _, item := range raw {
+		failure := item.Result.ErrMsg
+		if failure == "" && item.Result.StreamAudit != nil {
+			failure = strings.Join(item.Result.StreamAudit.Issues, "；")
+		}
+		if failure == "" && item.Result.HTTPStatus >= 400 {
+			failure = fmt.Sprintf("HTTP %d", item.Result.HTTPStatus)
+		}
 		items = append(items, caseEvidenceItem{
 			Label:           item.Label,
 			Request:         redact(item.Request, run.BaseURL),
@@ -85,6 +116,7 @@ func (m *Module) caseEvidence(c *gin.Context) {
 			Response:        redact(item.Result.Raw, run.BaseURL),
 			ResponseHeaders: redactHeaders(item.Result.ResponseHeaders, run.BaseURL),
 			HTTPStatus:      item.Result.HTTPStatus,
+			FailureReason:   redact(failure, run.BaseURL),
 			FinishReason:    item.Result.FinishReason,
 			DurationMs:      item.Result.E2EMs,
 			Retries:         item.Retries,
@@ -96,8 +128,9 @@ func (m *Module) caseEvidence(c *gin.Context) {
 		defects = []suite.Defect{}
 	}
 	c.JSON(200, caseEvidenceResult{
-		CaseID: row.CaseID, Status: row.Status, Summary: row.Summary,
-		Doc: doc, Defects: defects, Explanation: explainCase(row, doc, defects), Evidence: items,
+		CaseID: row.CaseID, Status: row.ResultStatus, Summary: redact(row.Summary, run.BaseURL),
+		Doc: doc, Defects: defects, Explanation: redact(explainCase(row, doc, defects), run.BaseURL),
+		Performance: performanceChecks(metrics, row.ResultStatus), Evidence: items,
 	})
 }
 
@@ -107,9 +140,17 @@ func cleanSentence(s string) string {
 
 // explainCase 生成给人看的结论说明，不做模型调用，避免解释本身引入额外不确定性。
 func explainCase(row CaseResult, doc suite.CaseDoc, defects []suite.Defect) string {
-	switch row.Status {
-	case suite.StatusSkipped:
-		return "该用例本次未执行（跳过），所以没有请求/返回证据。"
+	status := row.ResultStatus
+	if status == "" {
+		status = row.Status
+	}
+	switch status {
+	case "unexecuted", suite.StatusSkipped:
+		return "该用例本次未执行。"
+	case "observation":
+		return "该用例仅记录实测表现，不参与评分。实测：" + row.Summary
+	case "inconclusive":
+		return "已有结果不足以判定是否达标。实测：" + row.Summary
 	case suite.StatusExempt:
 		return "该用例因能力未声明或手动跳过，本次未执行；不是模型失败。"
 	case suite.StatusPassed:

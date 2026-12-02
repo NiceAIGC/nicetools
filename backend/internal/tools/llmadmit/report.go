@@ -629,7 +629,10 @@ func reportRows(rows []CaseResult, baseURL string, masked bool, docs map[string]
 
 // redact 抹掉文本中出现的目标地址与 Bearer 密钥片段。
 func redact(s, baseURL string) string {
-	out := strings.ReplaceAll(s, baseURL, maskURL(baseURL))
+	out := s
+	if baseURL != "" {
+		out = strings.ReplaceAll(out, baseURL, maskURL(baseURL))
+	}
 	if i := strings.Index(out, "Bearer "); i >= 0 {
 		j := i + len("Bearer ")
 		end := strings.IndexAny(out[j:], " \"\n")
@@ -786,11 +789,10 @@ func renderChartsMD(b *strings.Builder, cases []caseRow) {
 	var caches []cachePerformanceRow
 	for _, c := range cases {
 		var m map[string]any
-		if json.Unmarshal(c.Metrics, &m) != nil || len(m) == 0 {
-			continue
-		}
-		if hasPerformanceMetrics(m) {
-			applyPerformanceReview(m, c.ScoreStatus)
+		_ = json.Unmarshal(c.Metrics, &m)
+		if metrics := performanceMetrics(c.Group, c.CaseID, m, c.ScoreStatus); metrics != nil {
+			m = metrics
+			m["review_status"] = reportCaseStatus(c)
 			rows = append(rows, benchmarkRowMD{label: c.CaseID, m: m})
 		}
 		for _, key := range sortedKeys(m) {
@@ -827,13 +829,14 @@ func renderChartsMD(b *strings.Builder, cases []caseRow) {
 		b.WriteString("## 性能对比\n\n")
 		fmt.Fprintf(b, "**%s**\n\n", benchmarkVerdictAllMD(rows))
 		b.WriteString("颜色说明：🟢 达到门槛 · 🔴 未达到门槛 · ⚪ 无门槛/数据不足；每列数值格式为「实测 / 门槛」。\n\n")
-		b.WriteString("| 场景 | 输入 | TTFT P50 | TTFT P95 | TPOT P50 | E2E P90 | 成功率 | 缓存命中 | 直观结论 |\n|---|---:|---:|---:|---:|---:|---:|---:|---|\n")
+		b.WriteString("| 场景 | 输入 | TTFT P50 | TTFT P95 | TPOT P50 | TPOT P95 | E2E P90 | 成功率 | 缓存命中 | 直观结论 |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---|\n")
 		for _, r := range rows {
 			m := r.m
-			fmt.Fprintf(b, "| %s | %s tok | %s | %s | %s | %s | %s | %s | %s |\n", r.label, benchmarkInputText(m),
+			fmt.Fprintf(b, "| %s | %s tok | %s | %s | %s | %s | %s | %s | %s | %s |\n", r.label, benchmarkInputText(m),
 				scoredMetricMD(m, "ttft_p50_ms", "target_ttft_p50_ms", 0, "ms", false),
 				scoredMetricMD(m, "ttft_p95_ms", "target_ttft_p95_ms", 0, "ms", false),
 				scoredMetricMD(m, "tpot_p50_ms", "target_tpot_p50_ms", 1, "ms/token", false),
+				scoredMetricMD(m, "tpot_p95_ms", "target_tpot_p95_ms", 1, "ms/token", false),
 				scoredMetricMD(m, "e2e_p90_ms", "target_e2e_p90_ms", 0, "ms", false),
 				scoredMetricMD(m, "success_rate_percent", "target_success_rate_percent", 1, "%", true),
 				scoredMetricMD(m, "cache_hit_rate_percent", "target_cache_hit_rate_percent", 1, "%", true),
@@ -881,12 +884,19 @@ func benchmarkVerdictAllMD(rows []benchmarkRowMD) string {
 	for _, row := range rows {
 		counts[benchmarkReportAssessment(row.m)]++
 	}
-	return fmt.Sprintf("性能 SLA · %d 档达标 · %d 档未达标 · %d 档证据不足", counts["passed"], counts["failed"], counts["inconclusive"])
+	return fmt.Sprintf("性能 SLA · %d 档达标 · %d 档未达标 · %d 档未计分", counts["passed"], counts["failed"], len(rows)-counts["passed"]-counts["failed"])
 }
 
 func scoredMetricMD(metrics map[string]any, key, targetKey string, decimals int, suffix string, higher bool) string {
 	value, ok := numberMetric(metrics, key)
 	if !ok {
+		if target, hasTarget := numberMetric(metrics, targetKey); hasTarget {
+			relation := "≤"
+			if higher {
+				relation = "≥"
+			}
+			return fmt.Sprintf("⚪ 无有效样本 / %s%.*f%s", relation, decimals, target, suffix)
+		}
 		return "⚪ —"
 	}
 	text := fmt.Sprintf("%."+fmt.Sprint(decimals)+"f%s", value, suffix)
@@ -909,6 +919,12 @@ func benchmarkVerdictMD(metrics map[string]any) string {
 		return "🟢 性能 SLA 达标"
 	case "failed":
 		return "🔴 性能 SLA 未达标"
+	case "observation":
+		return "仅诊断"
+	case "unexecuted", "skipped":
+		return "未执行"
+	case "exempt":
+		return "豁免"
 	default:
 		return "⚪ 性能证据不足"
 	}

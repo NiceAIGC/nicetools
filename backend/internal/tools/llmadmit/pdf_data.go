@@ -18,6 +18,7 @@ type performanceRow struct {
 	level   string
 	status  string
 	metrics map[string]any
+	detail  caseRow
 }
 
 type cachePerformanceRow struct {
@@ -36,21 +37,97 @@ func reportCaseStatus(c caseRow) string {
 	return c.Status
 }
 
+func performanceMetrics(group, id string, metrics map[string]any, scoreStatus string) map[string]any {
+	if group != suite.GroupLatency {
+		return nil
+	}
+	targets := k3.BenchmarkTargets(id)
+	if len(targets) == 0 && !hasPerformanceMetrics(metrics) {
+		return nil
+	}
+	if metrics == nil {
+		metrics = map[string]any{}
+	}
+	for key, target := range targets {
+		if _, ok := metrics[key]; !ok {
+			metrics[key] = target
+		}
+	}
+	applyPerformanceReview(metrics, scoreStatus)
+	return metrics
+}
+
+type performanceCheck struct {
+	Label  string `json:"label"`
+	Actual string `json:"actual"`
+	Target string `json:"target"`
+	Status string `json:"status"`
+}
+
+func performanceChecks(metrics map[string]any, caseStatus string) []performanceCheck {
+	if len(metrics) == 0 {
+		return nil
+	}
+	checks := make([]performanceCheck, 0, len(perfCardGates))
+	for _, gate := range perfCardGates {
+		value, hasValue := numberMetric(metrics, gate.key)
+		target, hasTarget := numberMetric(metrics, gate.target)
+		if !hasValue && !hasTarget {
+			continue
+		}
+		check := performanceCheck{Label: gate.label, Actual: "无有效样本", Target: "—", Status: "inconclusive"}
+		format := func(v float64) string { return fmt.Sprintf("%.*f %s", gate.decimals, v, gate.unit) }
+		if hasValue {
+			check.Actual = format(value)
+		}
+		if hasTarget {
+			relation := "≤ "
+			if gate.higher {
+				relation = "≥ "
+			}
+			check.Target = relation + format(target)
+		}
+		enoughSamples := true
+		if count, ok := numberMetric(metrics, "samples"); ok {
+			if minimum, recorded := numberMetric(metrics, "minimum_samples"); recorded && count < minimum {
+				enoughSamples = false
+			}
+		}
+		if gate.key != "success_rate_percent" {
+			if success, ok := numberMetric(metrics, "success_rate_percent"); ok {
+				if target, recorded := numberMetric(metrics, "target_success_rate_percent"); recorded && success < target {
+					enoughSamples = false
+				}
+			}
+		}
+		if hasValue && hasTarget && enoughSamples {
+			check.Status = suite.StatusFailed
+			if gatePass(value, target, gate.higher) {
+				check.Status = suite.StatusPassed
+			}
+		}
+		switch caseStatus {
+		case "observation", "unexecuted", suite.StatusExempt:
+			check.Status = caseStatus
+		}
+		checks = append(checks, check)
+	}
+	return checks
+}
+
 func collectPerformance(cases []caseRow) ([]performanceRow, []cachePerformanceRow) {
 	rows := make([]performanceRow, 0, len(cases))
 	cacheRows := []cachePerformanceRow{}
 	dedicatedCache := []cachePerformanceRow{}
 	for _, c := range cases {
 		var metrics map[string]any
-		if json.Unmarshal(c.Metrics, &metrics) != nil || len(metrics) == 0 {
-			continue
-		}
+		_ = json.Unmarshal(c.Metrics, &metrics)
 		label := c.CaseID
-		benchmark := c.Group == suite.GroupLatency && hasPerformanceMetrics(metrics)
+		performance := performanceMetrics(c.Group, c.CaseID, metrics, c.ScoreStatus)
+		benchmark := performance != nil
 		if benchmark {
-			applyPerformanceReview(metrics, c.ScoreStatus)
 			status := reportCaseStatus(c)
-			rows = append(rows, performanceRow{label: label, name: c.Name, level: c.Level, status: status, metrics: metrics})
+			rows = append(rows, performanceRow{label: label, name: c.Name, level: c.Level, status: status, metrics: performance, detail: c})
 		}
 		for _, key := range sortedKeys(metrics) {
 			if strings.HasPrefix(key, "target_") || (key != "cache_hit_rate_percent" && key != "hit_rate_percent" && !strings.HasSuffix(key, "_hit_rate_percent")) {
@@ -262,11 +339,12 @@ func benchmarkReportAssessment(metrics map[string]any) string {
 func perfVerdict(rows []performanceRow) (total, allPass int, failedByGate []int) {
 	failedByGate = make([]int, len(perfLatencyGates))
 	for _, row := range rows {
-		switch benchmarkReportAssessment(row.metrics) {
-		case "inconclusive":
-			continue
-		case "passed":
+		switch row.status {
+		case suite.StatusPassed:
 			allPass++
+		case suite.StatusFailed:
+		default:
+			continue
 		}
 		total++
 		for i, gate := range perfLatencyGates {

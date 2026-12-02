@@ -159,6 +159,7 @@ export interface CaseEvidenceItem {
   response_headers?: Record<string, string>;
   http_status: number;
   finish_reason?: string;
+  failure_reason?: string;
   duration_ms?: number;
   retries?: number;
 }
@@ -170,6 +171,7 @@ export interface CaseEvidence {
   doc: { purpose: string; method: string; expect: string; ref: string };
   defects: { level: string; expect: string; actual: string; attribution: string }[];
   explanation: string;
+  performance?: { label: string; actual: string; target: string; status: string }[];
   evidence: CaseEvidenceItem[];
 }
 

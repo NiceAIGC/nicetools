@@ -2,6 +2,7 @@ package llmadmit
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -173,6 +174,18 @@ func admissionSummary(rows []CaseResult) summary {
 
 func reviewCase(run Run, row CaseResult) (string, bool) {
 	metrics := qualityMetrics(row.Metrics)
+	if row.Group == suite.GroupLatency && row.Status == suite.StatusSkipped {
+		// Older calibration failures only retained the HTTP status in the summary.
+		if _, detail, ok := strings.Cut(row.Summary, "输入校准失败：校准请求失败: HTTP "); ok {
+			fields := strings.Fields(detail)
+			if len(fields) > 0 {
+				code, _ := strconv.Atoi(fields[0])
+				if code >= 400 || code == 0 && (strings.Contains(detail, "deadline exceeded") || strings.Contains(detail, "timeout")) {
+					return suite.StatusFailed, true
+				}
+			}
+		}
+	}
 	if row.Group == suite.GroupLatency && row.Status == suite.StatusSkipped &&
 		k3.IsProSuite(run.Suite) && strings.HasPrefix(row.Summary, "观察：") {
 		if status, reviewed := k3.ReviewArchivedBenchmark(metrics); reviewed {

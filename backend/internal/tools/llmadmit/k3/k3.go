@@ -159,25 +159,33 @@ func userMsg(text string) []any {
 // fillPrompt 生成约 targetTokens 个 token 的输入文本。
 // 通过一次校准请求测得每块 token 数，再按倍数重复；prefix 防缓存污染（§6）。
 func fillPrompt(c *suite.CaseCtx, targetTokens int) (string, int, error) {
+	prompt, tokens, _, err := fillPromptEvidence(c, targetTokens)
+	return prompt, tokens, err
+}
+
+func fillPromptEvidence(c *suite.CaseCtx, targetTokens int) (string, int, []suite.Evidence, error) {
 	const block = "人工智能系统的准入测试需要覆盖功能、性能、稳定性与安全性多个维度，" +
 		"每个维度都需要可重复、可量化的判据，并且所有结论都必须有原始证据支撑。"
-	probe, _ := chat(c, map[string]any{
-		"messages": userMsg("a"), "max_tokens": 32,
-	})
+	evidence := make([]suite.Evidence, 0, 2)
+	calibrate := func(label, text string) suite.CallResult {
+		body := map[string]any{"messages": userMsg(text), "max_tokens": 32}
+		result, retries := chat(c, body)
+		evidence = append(evidence, ev(label, body, result, retries))
+		return result
+	}
+	probe := calibrate("输入校准 · 基线", "a")
 	if probe.HTTPStatus != 200 || probe.Usage == nil {
-		return "", 0, fmt.Errorf("校准请求失败: HTTP %d %s", probe.HTTPStatus, probe.ErrMsg)
+		return "", 0, evidence, fmt.Errorf("校准请求失败: HTTP %d %s", probe.HTTPStatus, probe.ErrMsg)
 	}
 	base := probe.Usage.PromptTokens
-	probe2, _ := chat(c, map[string]any{
-		"messages": userMsg(strings.Repeat(block, 10)), "max_tokens": 32,
-	})
+	probe2 := calibrate("输入校准 · 语料", strings.Repeat(block, 10))
 	if probe2.HTTPStatus != 200 || probe2.Usage == nil {
-		return "", 0, fmt.Errorf("校准请求失败: HTTP %d %s", probe2.HTTPStatus, probe2.ErrMsg)
+		return "", 0, evidence, fmt.Errorf("校准请求失败: HTTP %d %s", probe2.HTTPStatus, probe2.ErrMsg)
 	}
 	perBlock := (probe2.Usage.PromptTokens - base) / 10
 	if perBlock <= 0 {
-		return "", 0, fmt.Errorf("token 校准异常: %d", perBlock)
+		return "", 0, evidence, fmt.Errorf("token 校准异常: %d", perBlock)
 	}
 	repeats := max(targetTokens/perBlock, 1)
-	return fmt.Sprintf("[%s] %s", nonce(), strings.Repeat(block, repeats)), repeats * perBlock, nil
+	return fmt.Sprintf("[%s] %s", nonce(), strings.Repeat(block, repeats)), repeats * perBlock, evidence, nil
 }

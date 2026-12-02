@@ -599,7 +599,7 @@ func (w *pdfWriter) perfBanner(rows []performanceRow) {
 	} else if allPass < total {
 		fg, bg = colorAmber, colorAmberBg
 	}
-	text := fmt.Sprintf("性能 SLA：%d 档可判定 · %d 档达标 · %d 档证据不足", total, allPass, len(rows)-total)
+	text := fmt.Sprintf("性能 SLA：%d 档达标 · %d 档未达标 · %d 档未计分", allPass, total-allPass, len(rows)-total)
 	if total < len(rows) && allPass == total {
 		fg, bg = colorAmber, colorAmberBg
 	}
@@ -629,6 +629,9 @@ func (w *pdfWriter) scenarioSection(rows []performanceRow) {
 	w.sectionHeader("场景明细", "每个输入档位一张卡：测试配置、延迟分位、门槛校验与 TTFT 样本趋势。")
 	for _, row := range rows {
 		w.scenarioCard(row)
+		if row.detail.Summary != "" {
+			w.labeledParagraph("实测", row.detail.Summary, pdfMargin, pdfWidth-2*pdfMargin, 40, 8, 11, colorBody)
+		}
 	}
 }
 
@@ -722,40 +725,13 @@ func (w *pdfWriter) scenarioCard(row performanceRow) {
 	// 门槛校验：两列三行。
 	gateTop := top + 100
 	w.drawText("门槛校验", configX, gateTop, 7, colorMuted)
-	gateX := configX
-	gateW := (width - 24) / 2
-	gateRow := 0
-	for _, gate := range perfCardGates {
-		value, hasValue := numberMetric(m, gate.key)
-		target, hasTarget := numberMetric(m, gate.target)
-		if !hasValue || !hasTarget {
-			continue
-		}
-		col := gateRow % 2
-		rowIdx := gateRow / 2
-		gx := gateX + float64(col)*(gateW+8)
-		gy := gateTop + 12 + float64(rowIdx)*12
-		pass := gatePass(value, target, gate.higher)
-		color := colorRed
-		if pass {
-			color = colorGreen
-		}
-		scale, decimals, unit := 1.0, gate.decimals, gate.unit
-		if gate.unit == "ms" && (strings.HasPrefix(gate.key, "ttft_") || strings.HasPrefix(gate.key, "e2e_")) {
-			scale, decimals, unit = 0.001, 2, "s"
-		}
-		w.dot(gx+1, gy+3, 4, color)
-		w.drawText(gate.label, gx+10, gy, 7.2, colorInk)
-		actual := fmt.Sprintf("%.*f%s", decimals, value*scale, unit)
-		ix := gx + 10 + w.textWidth(gate.label, 7.2) + 5
-		w.drawText(actual, ix, gy, 7.2, color)
-		rel := "≤"
-		if gate.higher {
-			rel = "≥"
-		}
-		targetText := fmt.Sprintf("%s%.*f%s", rel, decimals, target*scale, unit)
-		w.drawText(targetText, ix+w.textWidth(actual, 7.2)+3, gy, 6.6, colorFaint)
-		gateRow++
+	gateW := (width - 32) / 2
+	for i, check := range performanceChecks(m, row.status) {
+		gx := configX + float64(i%2)*(gateW+8)
+		gy := gateTop + 12 + float64(i/2)*12
+		text := fmt.Sprintf("%s · %s / %s · %s", check.Label, check.Actual, check.Target, statusLabel(check.Status))
+		fg, _ := statusColors(statusLabel(check.Status))
+		w.drawText(w.clipUnits(text, gateW/7), gx, gy, 7, fg)
 	}
 
 	if len(samples) > 0 {
@@ -840,7 +816,8 @@ func (w *pdfWriter) capabilitySection(rep report) {
 	cases := make([]caseRow, 0, len(rep.Cases))
 	for _, c := range rep.Cases {
 		var m map[string]any
-		if c.Group == suite.GroupLatency && json.Unmarshal(c.Metrics, &m) == nil && hasPerformanceMetrics(m) {
+		_ = json.Unmarshal(c.Metrics, &m)
+		if performanceMetrics(c.Group, c.CaseID, m, c.ScoreStatus) != nil {
 			continue
 		}
 		cases = append(cases, c)
