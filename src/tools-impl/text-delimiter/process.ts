@@ -12,22 +12,31 @@ export interface DelimitedTextResult {
   indexes: number[];
 }
 
+/** 索引分隔符容错：英文/中文逗号、顿号、分号、空格、Tab、换行及各类减号，可任意混合。 */
+const INDEX_SEPARATOR_RE = /[\s,，、;；·\-－—–]+/;
+
 export function parseIndexOrder(raw: string): ParsedIndexes {
   const order = raw.trim();
   if (!order) return { indexes: [], error: "请输入索引顺序" };
 
-  // Keep the original tool's shorthand: "021" means indexes 0, 2, 1.
-  const parts = !order.includes(",") && order.length > 1
-    ? Array.from(order)
-    : order.split(",");
+  // 沿用原工具的简写：不含任何分隔符时 "021" 表示索引 0、2、1。
+  const parts = INDEX_SEPARATOR_RE.test(order)
+    ? order.split(INDEX_SEPARATOR_RE)
+    : order.length > 1
+      ? Array.from(order)
+      : [order];
 
   const indexes: number[] = [];
   for (const part of parts) {
-    const token = part.trim();
+    // 全角数字转半角，容错粘贴内容。
+    const token = part
+      .trim()
+      .replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xff10));
+    if (!token) continue; // 连续分隔符产生的空片段直接忽略。
     if (!/^\d+$/.test(token)) {
       return {
         indexes: [],
-        error: `无效索引“${token || "空值"}”，请输入非负整数`,
+        error: `无效索引“${token}”，请输入非负整数`,
       };
     }
     const index = Number(token);
@@ -37,6 +46,7 @@ export function parseIndexOrder(raw: string): ParsedIndexes {
     indexes.push(index);
   }
 
+  if (indexes.length === 0) return { indexes: [], error: "请输入索引顺序" };
   return { indexes, error: null };
 }
 

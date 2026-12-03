@@ -125,6 +125,22 @@ export default function TextDelimiter() {
     )}”连接`;
   }, [parsedIndexes, indexOrder, inputDelimiter, outputDelimiter]);
 
+  /** 点击列号按钮：按点击顺序追加到索引序列。 */
+  function appendIndex(index: number) {
+    setIndexOrder((prev) => {
+      const trimmed = prev.trim();
+      return trimmed ? `${trimmed},${index}` : String(index);
+    });
+  }
+
+  /** 点击当前顺序里的某个序号：移除该次出现。 */
+  function removeIndexAt(position: number) {
+    if (parsedIndexes.error) return;
+    const next = [...parsedIndexes.indexes];
+    next.splice(position, 1);
+    setIndexOrder(next.join(","));
+  }
+
   async function copyResult() {
     if (!result) return;
     const copied = await copyText(result.output);
@@ -184,10 +200,43 @@ export default function TextDelimiter() {
                 labelPlacement="outside"
                 value={indexOrder}
                 onValueChange={setIndexOrder}
-                description="例如 0,2,1；多位数索引请使用逗号，点下面的按钮可快速填入"
+                description="支持逗号、空格、Tab、减号、中文逗号等任意混合，例如 0，2-1 或 0 2 1；也可点击下方列号按顺序添加"
                 variant="bordered"
                 startContent={<span aria-hidden>↕️</span>}
               />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-xs text-default-400">点击添加列：</span>
+                {Array.from(
+                  { length: columnStats && columnStats.maxColumns > 1 ? columnStats.maxColumns : 8 },
+                  (_, index) => index,
+                ).map((index) => (
+                  <Button
+                    key={index}
+                    size="sm"
+                    radius="full"
+                    variant="bordered"
+                    onPress={() => appendIndex(index)}
+                  >
+                    {index}
+                  </Button>
+                ))}
+              </div>
+              {!parsedIndexes.error && parsedIndexes.indexes.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-xs text-default-400">当前顺序（点击序号移除）：</span>
+                  {parsedIndexes.indexes.map((index, position) => (
+                    <Chip
+                      key={`${position}:${index}`}
+                      size="sm"
+                      variant="flat"
+                      color="primary"
+                      onClose={() => removeIndexAt(position)}
+                    >
+                      {index}
+                    </Chip>
+                  ))}
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {indexPresets(columnStats?.maxColumns ?? 0).map((preset) => (
                   <Button
@@ -245,6 +294,7 @@ export default function TextDelimiter() {
                 </Chip>
               </div>
             )}
+
           </CardHeader>
           <CardBody className="gap-4">
             <Textarea
@@ -272,6 +322,18 @@ export default function TextDelimiter() {
               </Accordion>
             )}
           </CardBody>
+          <CardFooter className="flex items-center justify-between gap-2 border-t border-default-100 px-6 py-3">
+            <p className="text-xs text-default-400">结果实时更新，可直接复制</p>
+            <Button
+              size="sm"
+              color="primary"
+              variant="flat"
+              onPress={copyResult}
+              isDisabled={!result}
+            >
+              📋 复制处理结果
+            </Button>
+          </CardFooter>
         </Card>
       </div>
 
@@ -284,6 +346,9 @@ export default function TextDelimiter() {
           <div className="flex flex-col gap-4 pb-2 text-sm text-default-600">
             <Alert color="primary" variant="flat" title="实时处理">
               修改文本、分隔符或索引顺序后结果会立即更新，无需点击按钮。快捷按钮可直接填入 <Kbd>Tab</Kbd>、空格、逗号等常用分隔符。
+            </Alert>
+            <Alert color="secondary" variant="flat" title="索引顺序自由输入">
+              逗号、中文逗号、顿号、空格、<Kbd>Tab</Kbd>、减号均可作为分隔，且支持任意混合（如 <Code size="sm">0，2-1</Code>、<Code size="sm">0 2 1</Code>），全角数字自动转换，连续分隔符自动忽略；也可按顺序点击“点击添加列”中的列号（如依次点 0、2、1），点当前顺序中的序号即可移除。
             </Alert>
             <pre className="overflow-x-auto rounded-medium bg-default-100 p-3 font-mono text-xs text-foreground">
               {`输入：a----b----c
