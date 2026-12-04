@@ -20,9 +20,43 @@ type Alarm = {
   label: string;
   enabled: boolean;
   days: number[];
+  targetAt?: string;
+  createdAt?: string;
   snoozeAt?: string;
   lastTriggered?: string;
 };
+type DueAlarm = { alarm: Alarm; missed: boolean };
+
+export function findDueAlarm(alarms: Alarm[], now: Date): DueAlarm | undefined {
+  const nowMs = now.getTime();
+  const today = dateKey(now);
+  for (const alarm of alarms) {
+    if (!alarm.enabled) continue;
+    if (alarm.snoozeAt) {
+      if (new Date(alarm.snoozeAt).getTime() <= nowMs) return { alarm, missed: false };
+      continue;
+    }
+    if (alarm.targetAt) {
+      const targetMs = new Date(alarm.targetAt).getTime();
+      if (targetMs <= nowMs && alarm.lastTriggered !== today) return { alarm, missed: nowMs - targetMs > 1_500 };
+      continue;
+    }
+    if (alarm.lastTriggered === today || (alarm.days.length && !alarm.days.includes(now.getDay()))) continue;
+    const [hour, minute] = alarm.time.split(":").map(Number);
+    const target = new Date(now);
+    target.setHours(hour, minute, 0, 0);
+    if (target.getTime() <= nowMs && (!alarm.createdAt || new Date(alarm.createdAt).getTime() <= target.getTime())) {
+      return { alarm, missed: nowMs - target.getTime() > 1_500 };
+    }
+  }
+  return undefined;
+}
+
+export function snoozeUntil(nowMs: number): string {
+  return new Date(nowMs + 5 * 60_000).toISOString();
+}
+
+const beepWav = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 
 const storageKey = "nicetools.alarms";
 const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
@@ -55,7 +89,7 @@ function dateKey(date: Date) {
 function nextAlarmTime(alarm: Alarm, now: Date): Date | undefined {
   if (!alarm.enabled) return undefined;
   if (alarm.snoozeAt) return new Date(alarm.snoozeAt);
-
+  if (alarm.targetAt) return new Date(alarm.targetAt);
   const [hours, minutes] = alarm.time.split(":").map(Number);
   for (let offset = 0; offset < 7; offset += 1) {
     const candidate = new Date(now);
@@ -74,13 +108,18 @@ export default function AlarmClock() {
   const [label, setLabel] = useState("");
   const [days, setDays] = useState<number[]>([]);
   const [ringing, setRinging] = useState<Alarm>();
+  const [missedRing, setMissedRing] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
   const [audioReady, setAudioReady] = useState(false);
   const [audioStatus, setAudioStatus] = useState("请先授权声音，闹钟才能播放提示音。");
   const audioContext = useRef<AudioContext>();
   const beepTimer = useRef<number>();
+  const worker = useRef<Worker>();
+  const wakeLock = useRef<WakeLockSentinel>();
+  const fallbackAudio = useRef<HTMLAudioElement>(null);
   const alarmsRef = useRef(alarms);
   const ringingRef = useRef(ringing);
-
+  const lastChecked = useRef(0);
   useEffect(() => {
     alarmsRef.current = alarms;
     localStorage.setItem(storageKey, JSON.stringify(alarms));
@@ -89,6 +128,37 @@ export default function AlarmClock() {
   useEffect(() => {
     ringingRef.current = ringing;
   }, [ringing]);
+  useEffect(() => {
+    const title = document.title;
+    const timer = window.setInterval(() => {
+      document.title = ringingRef.current ? (document.title === "⏰ 响铃中！" ? title : "⏰ 响铃中！") : title;
+    }, 900);
+    return () => { window.clearInterval(timer); document.title = title; };
+  }, []);
+
+  async function acquireWakeLock() {
+    if (!("wakeLock" in navigator) || wakeLock.current) return;
+    try {
+      wakeLock.current = await navigator.wakeLock.request("screen");
+      setWakeLockActive(true);
+      wakeLock.current.addEventListener("release", () => { wakeLock.current = undefined; setWakeLockActive(false); });
+    } catch { setWakeLockActive(false); }
+  }
+
+  function releaseWakeLock() {
+    void wakeLock.current?.release();
+    wakeLock.current = undefined;
+    setWakeLockActive(false);
+  }
+
+  useEffect(() => {
+    if (alarms.some((alarm) => alarm.enabled) && !ringing) void acquireWakeLock();
+    else releaseWakeLock();
+    const restore = () => { if (!ringingRef.current && alarmsRef.current.some((alarm) => alarm.enabled)) void acquireWakeLock(); };
+    document.addEventListener("visibilitychange", restore);
+    window.addEventListener("focus", restore);
+    return () => { document.removeEventListener("visibilitychange", restore); window.removeEventListener("focus", restore); };
+  }, [alarms, ringing]);
 
   function beep() {
     const context = audioContext.current;
@@ -105,19 +175,36 @@ export default function AlarmClock() {
     return true;
   }
 
-  function startRinging(alarm: Alarm) {
+  async function playFallback() {
+    const audio = fallbackAudio.current;
+    if (!audio) return false;
+    try { audio.currentTime = 0; await audio.play(); return true; } catch { return false; }
+  }
+
+  function pulse() {
+    const played = beep();
+    void playFallback();
+    if ("vibrate" in navigator) navigator.vibrate([300, 150, 300]);
+    return played;
+  }
+
+  function startRinging(alarm: Alarm, missed: boolean) {
     if (ringingRef.current) return;
+    setMissedRing(missed);
     setRinging(alarm);
-    if (!beep()) setAudioStatus("闹钟已触发，但声音未授权；点击“授权闹钟声音”后可播放。");
-    beepTimer.current = window.setInterval(beep, 850);
+    releaseWakeLock();
+    if (!pulse()) setAudioStatus("声音未授权；请授权声音并保持该页签在前台，闹钟也会尝试备用音频。");
+    beepTimer.current = window.setInterval(pulse, 850);
     if ("Notification" in window && Notification.permission === "granted") {
-      new Notification(alarm.label || "闹钟提醒", { body: `${alarm.time} 时间到了` });
+      new Notification(alarm.label || "闹钟提醒", { body: missed ? "闹钟已错过，现在补响" : `${alarm.time} 时间到了` });
     }
   }
 
   function stopSound() {
     if (beepTimer.current) window.clearInterval(beepTimer.current);
     beepTimer.current = undefined;
+    if (fallbackAudio.current) { fallbackAudio.current.pause(); fallbackAudio.current.currentTime = 0; }
+    if ("vibrate" in navigator) navigator.vibrate(0);
   }
 
   function dismiss() {
@@ -128,7 +215,7 @@ export default function AlarmClock() {
     setAlarms((current) =>
       current.map((alarm) =>
         alarm.id === active.id
-          ? { ...alarm, snoozeAt: undefined, enabled: alarm.days.length > 0 ? alarm.enabled : false }
+          ? { ...alarm, snoozeAt: undefined, targetAt: undefined, enabled: alarm.days.length > 0 ? alarm.enabled : false }
           : alarm,
       ),
     );
@@ -142,7 +229,7 @@ export default function AlarmClock() {
     setAlarms((current) =>
       current.map((alarm) =>
         alarm.id === active.id
-          ? { ...alarm, snoozeAt: new Date(Date.now() + 5 * 60_000).toISOString() }
+          ? { ...alarm, snoozeAt: snoozeUntil(Date.now()) }
           : alarm,
       ),
     );
@@ -171,29 +258,38 @@ export default function AlarmClock() {
   }
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      const current = new Date();
+    const check = () => {
+      const current = new Date(Date.now());
       setNow(current);
-      if (ringingRef.current) return;
-      const currentTime = current.toTimeString().slice(0, 5);
-      const today = dateKey(current);
-      const due = alarmsRef.current.find((alarm) => {
-        if (!alarm.enabled) return false;
-        if (alarm.snoozeAt) return new Date(alarm.snoozeAt).getTime() <= current.getTime();
-        if (alarm.lastTriggered === today) return false;
-        return alarm.time === currentTime && (alarm.days.length === 0 || alarm.days.includes(current.getDay()));
-      });
+      if (ringingRef.current || Date.now() - lastChecked.current < 500) return;
+      lastChecked.current = Date.now();
+      const due = findDueAlarm(alarmsRef.current, current);
       if (!due) return;
-      setAlarms((currentAlarms) =>
-        currentAlarms.map((alarm) =>
-          alarm.id === due.id ? { ...alarm, lastTriggered: today, snoozeAt: undefined } : alarm,
-        ),
-      );
-      startRinging(due);
-    }, 1_000);
+      const today = dateKey(current);
+      setAlarms((items) => items.map((alarm) => alarm.id === due.alarm.id ? { ...alarm, lastTriggered: today, targetAt: undefined, snoozeAt: undefined } : alarm));
+      startRinging(due.alarm, due.missed);
+    };
+    const timer = window.setInterval(check, 1_000);
+    let workerUrl: string | undefined;
+    try {
+      workerUrl = URL.createObjectURL(new Blob(["setInterval(() => postMessage(Date.now()), 1000);"], { type: "text/javascript" }));
+      worker.current = new Worker(workerUrl);
+      worker.current.onmessage = check;
+    } catch { worker.current = undefined; }
+    if (workerUrl) URL.revokeObjectURL(workerUrl);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    check();
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+      worker.current?.terminate();
+      worker.current = undefined;
       stopSound();
+      releaseWakeLock();
     };
   }, []);
 
@@ -316,11 +412,15 @@ export default function AlarmClock() {
       {ringing && (
         <Card className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md border-2 border-danger bg-background shadow-large">
           <CardBody className="items-center gap-3 text-center">
-            <p className="text-sm text-danger">时间到了</p><p className="text-4xl font-bold tabular-nums">{ringing.time}</p><p>{ringing.label || "闹钟提醒"}</p>
+            <p className="text-sm text-danger">{missedRing ? "闹钟已错过，现在补响" : "时间到了"}</p><p className="text-4xl font-bold tabular-nums">{ringing.time}</p><p>{ringing.label || "闹钟提醒"}</p>
             <Progress isIndeterminate aria-label="闹钟正在响" color="danger" className="mt-1" />
             <div className="flex gap-3"><Button variant="flat" onPress={snooze}>贪睡 5 分钟</Button><Button color="danger" onPress={dismiss}>停止响铃</Button></div>
           </CardBody>
         </Card>
+      )}
+      <audio ref={fallbackAudio} src={beepWav} loop preload="auto" aria-hidden />
+      {wakeLockActive && (
+        <p className="text-center text-xs text-default-400">屏幕唤醒保持中（防休眠兜底已开启）</p>
       )}
     </div>
   );

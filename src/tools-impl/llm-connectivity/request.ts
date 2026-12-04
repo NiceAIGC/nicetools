@@ -35,12 +35,14 @@ export interface TestResult {
   firstTokenMs: number | null;
   text: string;
   raw: string;
+  responseBodyPreview: string;
   chunks: number;
   usage: TokenUsage | null;
   error: string | null;
   /** 请求根本没到服务端（CORS / DNS / 超时 / 取消） */
   networkError: boolean;
   headers: Record<string, string>;
+  responseHeadersVisible: boolean;
   body: string;
 }
 
@@ -190,17 +192,28 @@ export function safeHeaderValue(name: string, value: string, config: TargetConfi
   return name.toLowerCase() === "authorization" && /^Bearer /i.test(value) ? "Bearer <API_KEY>" : "<API_KEY>";
 }
 
-export function buildCurl(config: TargetConfig): string {
+function buildCurlInternal(config: TargetConfig, redactSecrets: boolean): string {
   const built = buildRequest(config);
-  if (!built.error && built.url) {
-    const lines = [`curl${config.stream ? " -N" : ""} -X POST '${safeDisplayURL(built.url, config).replace(/'/g, "'\\''")}'`];
-    for (const [key, value] of Object.entries(built.headers)) {
-      lines.push(`  -H '${`${key}: ${safeHeaderValue(key, value, config)}`.replace(/'/g, "'\\''")}'`);
-    }
-    lines.push(`  -d '${redactKey(built.body, config).replace(/'/g, "'\\''")}'`);
-    return lines.join(" \\\n");
+  if (built.error || !built.url) return `# ${built.error ?? "请先补全 Base URL 与模型名称"}`;
+  const quote = (value: string) => value.replace(/'/g, "'\\''");
+  const url = redactSecrets ? safeDisplayURL(built.url, config) : built.url;
+  const lines = [`curl${config.stream ? " -N" : ""} -X POST '${quote(url)}'`];
+  for (const [key, value] of Object.entries(built.headers)) {
+    const header = redactSecrets ? safeHeaderValue(key, value, config) : value;
+    lines.push(`  -H '${quote(`${key}: ${header}`)}'`);
   }
-  return `# ${built.error ?? "请先补全 Base URL 与模型名称"}`;
+  lines.push(`  -d '${quote(redactSecrets ? redactKey(built.body, config) : built.body)}'`);
+  return lines.join(" \\\n");
+}
+
+/** 默认供页面展示和分享的脱敏 curl。 */
+export function buildCurl(config: TargetConfig): string {
+  return buildCurlInternal(config, true);
+}
+
+/** 仅用于用户主动复制；返回的命令保留 API Key，绝不在页面常规展示。 */
+export function buildCurlWithKey(config: TargetConfig): string {
+  return buildCurlInternal(config, false);
 }
 
 export function maskSecret(value: string): string {
@@ -215,6 +228,13 @@ export function prettyJson(text: string): string {
   } catch {
     return text;
   }
+}
+
+/** 响应预览保留首尾，避免长错误体和流式内容撑爆记录。 */
+export function previewResponseBody(text: string, limit = 2400): string {
+  if (text.length <= limit) return text;
+  const side = Math.floor((limit - 80) / 2);
+  return `${text.slice(0, side)}\n\n…（已截断 ${text.length - side * 2} 字符）…\n\n${text.slice(-side)}`;
 }
 
 function readNumber(source: Record<string, unknown>, key: string): number | null {
@@ -463,12 +483,14 @@ export async function runConnectivityTest(
     firstTokenMs: null,
     text: "",
     raw: "",
+    responseBodyPreview: "",
     chunks: 0,
     usage: null,
     error: built.error,
     networkError: false,
     headers: {},
     body: redactKey(built.body, config),
+    responseHeadersVisible: false,
   };
   if (built.error) return result;
 
@@ -508,6 +530,7 @@ export async function runConnectivityTest(
     }
 
     result.status = response.status;
+    result.responseHeadersVisible = response.type !== "opaque";
     response.headers.forEach((value, key) => {
       result.headers[key] = safeHeaderValue(key, value, config);
     });
@@ -515,6 +538,7 @@ export async function runConnectivityTest(
     if (!response.ok) {
       const text = await response.text();
       result.raw = redactKey(text, config);
+      result.responseBodyPreview = previewResponseBody(result.raw);
       const parsed = extractCompletion(config.format, safeParse(text));
       result.error = redactKey(parsed.error ?? `HTTP ${response.status} ${response.statusText}`.trim(), config);
       result.latencyMs = Math.round(performance.now() - startedAt);
@@ -525,6 +549,7 @@ export async function runConnectivityTest(
     if (!config.stream || !response.body || geminiJSONInsteadOfStream) {
       const text = await response.text();
       result.raw = redactKey(text, config);
+      result.responseBodyPreview = previewResponseBody(result.raw);
       const payload = safeParse(text);
       if (payload === null) {
         result.error = "响应不是合法 JSON，请查看原始响应";
@@ -569,6 +594,7 @@ export async function runConnectivityTest(
     consumeStreamChunk(config.format, buffer + decoder.decode() + "\n\n", state, startedAt);
     result.text = redactKey(state.text, config);
     result.raw = redactKey(state.raw, config);
+    result.responseBodyPreview = previewResponseBody(result.raw);
     result.finishReason = state.finishReason && redactKey(state.finishReason, config);
     result.chunks = state.chunks;
     result.usage = state.usage;

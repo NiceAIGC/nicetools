@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"strconv"
@@ -31,6 +32,8 @@ type Module struct {
 	activeComparisons sync.Map
 	runner            *Runner
 	db                *gorm.DB
+	slotID            string // 蓝绿槽位标识（NICETOOLS_SLOT_ID），空表示非槽位实例
+	standby           bool
 }
 
 func New() *Module { return &Module{} }
@@ -52,7 +55,14 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 		m.runner.SetConcurrency(n)
 	}
 	// 重启恢复：中断任务标记 aborted，已完成用例留档不丢。
-	if err := m.runner.Recover(); err != nil {
+	// 蓝绿待命实例（NICETOOLS_STANDBY=true）启动时不做恢复，避免误伤现役实例正在跑的任务；
+	// 恢复与队列消费统一推迟到晋升（SIGHUP）时执行。
+	// 已晋升过的槽位重启后保持现役（晋升状态按槽位持久化在 DB）。
+	m.slotID = d.Config.SlotID
+	m.standby = d.Config.Standby && !(d.Config.SlotID != "" && m.slotPromoted())
+	if m.standby {
+		m.runner.EnterStandby()
+	} else if err := m.runner.Recover(); err != nil {
 		panic(err)
 	}
 
@@ -81,6 +91,33 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	write.POST("/runs/:rid/abort", m.abort)
 	write.POST("/runs/:rid/cases/:cid/recheck", m.recheckCase)
 	write.PUT("/runs/:rid/note", m.putRunNote)
+}
+
+// Promote 供蓝绿晋升（SIGHUP）调用：退出待命，执行重启恢复并接管队列；
+// 晋升状态按槽位写入 DB，容器重启后保持现役、不再回到待命。
+func (m *Module) Promote() error {
+	if !m.standby {
+		return nil
+	}
+	if err := m.runner.Promote(); err != nil {
+		return err
+	}
+	if m.slotID != "" {
+		if err := m.db.Save(&Setting{Key: "bg_promoted_slot", Value: m.slotID}).Error; err != nil {
+			return fmt.Errorf("persist promoted slot: %w", err)
+		}
+	}
+	m.standby = false
+	return nil
+}
+
+// slotPromoted 查询本槽位是否已晋升过（用于容器重启后保持现役）。
+func (m *Module) slotPromoted() bool {
+	var s Setting
+	if err := m.db.Where("key = ?", "bg_promoted_slot").First(&s).Error; err != nil {
+		return false
+	}
+	return s.Value == m.slotID
 }
 
 func (m *Module) suites(c *gin.Context) {

@@ -13,6 +13,11 @@ type Config struct {
 	DBPath, StaticDir, CatalogPath, AdminUsername, AdminPassword, PublicOrigin string
 	KimiOfficialAPIKey                                                         string
 	CookieSecure                                                               bool
+	// Standby：蓝绿并行部署时新实例以待命模式启动（不做重启恢复、不消费队列）。
+	Standby bool
+	// SlotID：蓝绿槽位标识（NICETOOLS_SLOT_ID，建议=发布槽位名）。
+	// 晋升状态按槽位持久化在 DB：晋升后容器重启不再回到待命。
+	SlotID string
 }
 
 func Load() (Config, error) {
@@ -32,6 +37,15 @@ func Load() (Config, error) {
 		if err != nil {
 			return c, fmt.Errorf("COOKIE_SECURE must be true or false")
 		}
+	}
+	if raw := os.Getenv("NICETOOLS_STANDBY"); raw != "" {
+		c.Standby, err = strconv.ParseBool(raw)
+		if err != nil {
+			return c, fmt.Errorf("NICETOOLS_STANDBY must be true or false")
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("NICETOOLS_SLOT_ID")); v != "" {
+		c.SlotID = v
 	}
 	if c.PublicOrigin != "" {
 		u, err := url.Parse(c.PublicOrigin)

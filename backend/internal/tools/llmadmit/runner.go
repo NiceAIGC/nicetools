@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -51,6 +52,7 @@ type Runner struct {
 	active      map[string]activeRun
 	progressMu  sync.Mutex
 	progress    map[string]*RunProgress
+	standby     atomic.Bool // 蓝绿待命：true 时不消费队列、不做重启恢复
 }
 
 func NewRunner(db *gorm.DB, svc *service.Service, suites []suite.Suite, publicOrigin string) *Runner {
@@ -59,6 +61,24 @@ func NewRunner(db *gorm.DB, svc *service.Service, suites []suite.Suite, publicOr
 		byID[s.ID] = s
 	}
 	return &Runner{db: db, svc: svc, suites: byID, origin: publicOrigin, slots: make(chan struct{}, 16), concurrency: 2, active: map[string]activeRun{}, progress: map[string]*RunProgress{}}
+}
+
+// EnterStandby 进入待命模式（蓝绿并行实例）：不接管队列，重启恢复推迟到晋升时。
+func (r *Runner) EnterStandby() { r.standby.Store(true) }
+
+// Promote 结束待命（只应被串行的信号处理调用）：先解除待命再执行重启恢复，
+// 否则 Recover 内部的 dispatch 会因待命标志被拦截、晋升后不消费队列。
+// 恢复失败回到待命，修复后再次发信号即可重试。
+func (r *Runner) Promote() error {
+	if !r.standby.Load() {
+		return nil
+	}
+	r.standby.Store(false)
+	if err := r.Recover(); err != nil {
+		r.standby.Store(true)
+		return err
+	}
+	return nil
 }
 
 // Recover 在服务重启后把中断的任务标记为 aborted（已完成用例留档不丢）。
@@ -393,6 +413,9 @@ func (r *Runner) SetConcurrency(n int) {
 func (r *Runner) dispatch() {
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
+	if r.standby.Load() {
+		return // 待命实例不消费队列（蓝绿并行期间由现役实例负责）。
+	}
 	for {
 		if !r.tryAcquire() {
 			return
@@ -403,10 +426,16 @@ func (r *Runner) dispatch() {
 			return
 		}
 		now := time.Now()
-		if err := r.db.Model(&Run{}).Where("id = ? AND status = ?", run.ID, runQueued).
-			Updates(map[string]any{"status": runRunning, "started_at": &now}).Error; err != nil {
+		res := r.db.Model(&Run{}).Where("id = ? AND status = ?", run.ID, runQueued).
+			Updates(map[string]any{"status": runRunning, "started_at": &now})
+		if res.Error != nil {
 			r.releaseSlot()
 			return
+		}
+		if res.RowsAffected == 0 {
+			// 已被并发 dispatch 或并行实例抢先置为 running：放弃，绝不重复执行。
+			r.releaseSlot()
+			continue
 		}
 		r.launch(run.ID)
 	}

@@ -1,5 +1,5 @@
 // 服务商参考配置、提示词参考与本地记录（localStorage）。
-import { parseExtraHeaders, redactKey, safeDisplayURL, type ApiFormat, type TargetConfig } from "./request";
+import { parseExtraHeaders, redactKey, safeDisplayURL, type ApiFormat, type TargetConfig, type TestResult } from "./request";
 import { isCredentialName } from "./gemini";
 
 export interface ProviderPreset {
@@ -36,7 +36,7 @@ export const providerPresets: ProviderPreset[] = [
     label: "Anthropic Claude（原生格式）",
     format: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
-    model: "claude-3-5-haiku-latest",
+    model: "claude-sonnet-4-5",
     extraHeaders: "",
     note: "浏览器直连官方接口需要 anthropic-dangerous-direct-browser-access 头，工具已自动附带。",
   },
@@ -99,7 +99,7 @@ export const providerPresets: ProviderPreset[] = [
     label: "Google Gemini（原生格式）",
     format: "gemini",
     baseUrl: "https://generativelanguage.googleapis.com",
-    model: "gemini-3.5-flash-lite",
+    model: "gemini-2.5-flash",
     extraHeaders: "",
     note: "使用 Gemini 原生 API，密钥通过 x-goog-api-key 发送。",
   },
@@ -139,6 +139,17 @@ export const promptPresets: { label: string; text: string }[] = [
   { label: "较长输出（测流式）", text: "用 5 句话介绍你自己，每句一行" },
 ];
 
+export const recommendedModels: Record<ApiFormat, string[]> = {
+  openai: [
+    "gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3", "o4-mini",
+    "deepseek-chat", "deep-chat-reasoner", "deepseek-reasoner", "qwen-max", "qwen-plus", "qwen-turbo",
+    "glm-4.7", "glm-4.6", "kimi-k2-0905-preview", "moonshot-v1-8k",
+    "doubao-1.5-pro", "abab6.5s-chat",
+  ],
+  anthropic: ["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"],
+  gemini: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"],
+};
+
 export interface SavedProfile {
   id: string;
   name: string;
@@ -149,8 +160,19 @@ export interface SavedProfile {
   savedAt: number;
 }
 
+export interface TestHistoryEntry {
+  id: string;
+  createdAt: number;
+  format: ApiFormat;
+  baseUrl: string;
+  model: string;
+  prompt: string;
+  result: TestResult;
+}
+
 const profilesKey = "nicetools.llm-connectivity.profiles";
 const draftKey = "nicetools.llm-connectivity.draft";
+const historyKey = "nicetools.llm-connectivity.history";
 
 export const defaultConfig: TargetConfig = {
   format: "openai",
@@ -183,6 +205,30 @@ export function loadProfiles(): SavedProfile[] {
 export function storeProfiles(profiles: SavedProfile[]): void {
   try {
     localStorage.setItem(profilesKey, JSON.stringify(profiles));
+  } catch {
+    // 存储不可用（隐私模式 / 配额）时忽略
+  }
+}
+
+export function loadTestHistory(): TestHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(historyKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is TestHistoryEntry =>
+        typeof item === "object" && item !== null && typeof item.id === "string" &&
+        typeof item.createdAt === "number" && typeof item.result === "object" && item.result !== null,
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function storeTestHistory(history: TestHistoryEntry[]): void {
+  try {
+    localStorage.setItem(historyKey, JSON.stringify(history.slice(0, 30)));
   } catch {
     // 存储不可用（隐私模式 / 配额）时忽略
   }
@@ -226,6 +272,7 @@ export function clearLocalRecords(): void {
   try {
     localStorage.removeItem(profilesKey);
     localStorage.removeItem(draftKey);
+    localStorage.removeItem(historyKey);
   } catch {
     // 忽略
   }
