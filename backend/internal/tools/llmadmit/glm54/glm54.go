@@ -40,7 +40,7 @@ func Suite() suite.Suite {
 		probe("G54-TOOL-STREAM", "流式工具参数拼接", suite.GroupFormat, "跨chunk参数完整性", "POST stream=true,tool_stream=true；按index合并参数；再回传真实add结果", "合法终态SSE与参数，最终42；未观察跨chunk参数分片时证据不足而非冒充碎片验证通过", migrateDoc, false, func(c *suite.CaseCtx) suite.Outcome { return toolLoop(c, true, false, false) }),
 		probe("G54-MULTI-TOOLS", "多工具闭环", suite.GroupFormat, "多调用ID与结果关联", "POST提供add和multiply，要求分别计算19+23和6×7；逐个验证并回传结果", "两种工具均实际执行且ID唯一，最终JSON {sum:42,product:42}；漏调用/未知工具/错误参数失败", migrateDoc, false, func(c *suite.CaseCtx) suite.Outcome { return toolLoop(c, true, true, false) }),
 		probe("G54-AGENT", "Agent 依赖多轮闭环", suite.GroupFormat, "后一步依赖真实前一步结果", "POST工具循环：先19+23，结果再乘2；每轮原样reasoning与tool_calls回放", "真实两阶段操作均执行、最终84；错误参数、重复ID、异常终态失败；有限轮内未完成失败", thinkingDoc, false, func(c *suite.CaseCtx) suite.Outcome { return toolLoop(c, false, false, true) }),
-		probe("G54-CODING", "编程算法 JSON 确定性验证", suite.GroupFormat, "描述算法而不执行生成代码", "POST JSON object；描述lower_bound算法并返回固定四组输入的索引", "算法名lower_bound、结果[0,2,4,0]、不变量正确、无多余键；仅本机比较JSON，不执行模型代码", modelDoc, false, coding),
+		probe("G54-CODING", "编程算法 JSON 确定性验证", suite.GroupFormat, "描述算法而不执行生成代码", "POST JSON object；描述lower_bound算法并返回固定四组输入的索引", "算法名lower_bound、结果[0,2,4,0]或输入与索引均匹配的四个元组、不变量正确、无多余键；仅本机比较JSON，不执行模型代码", modelDoc, false, coding),
 		probe("G54-CODE-FIX", "受限算术 DSL 编程修复", suite.GroupFormat, "要求模型输出可执行的有限白名单修复步骤", "POST JSON object；为数值[3,1,2]排序并计算总和，回答 ops=[sort_asc,sum]，不允许代码", "只接受严格白名单op，由本机解释器实际执行并验证[1,2,3]及sum=6；任何未授权步骤/错误结果失败，不执行任意代码", modelDoc, false, codeFix),
 	)
 	cases = append(cases, mediaCases()...)
@@ -228,7 +228,7 @@ func replay(c *suite.CaseCtx) suite.Outcome {
 	return pass("原样reasoning回放后答案正确", e, f)
 }
 func coding(c *suite.CaseCtx) suite.Outcome {
-	b := request(`请设计lower_bound(已排序数组中第一个>=target的位置)算法。仅输出JSON，algorithm="lower_bound"，invariant="first_ge"，results必须为四个整数的一维数组，只包含以下四组输入的返回索引：([],3),([1,2,4,4],4),([1,2,4,4],5),([1,2,4,4],0)。不要代码或额外字段。`)
+	b := request(`请设计lower_bound(已排序数组中第一个>=target的位置)算法。仅输出JSON，algorithm="lower_bound"，invariant="first_ge"，results可用四个整数索引或四个[数组,目标值,索引]元组：([],3),([1,2,4,4],4),([1,2,4,4],5),([1,2,4,4],0)。不要代码或额外字段。`)
 	b["response_format"] = map[string]any{"type": "json_object"}
 	e := invoke(c, b, suite.TimeoutNormal)
 	if err := object(e, `{"algorithm":"lower_bound","invariant":"first_ge","results":[0,2,4,0]}`); err != nil &&

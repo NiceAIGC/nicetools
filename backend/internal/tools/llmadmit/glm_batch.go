@@ -47,7 +47,7 @@ func glmBatchCases(mode string, picked []string) ([]suite.Case, error) {
 	}
 	cases := []suite.Case{}
 	for _, item := range glm54.Suite().Cases {
-		if item.Disabled {
+		if item.Disabled || strings.HasPrefix(item.ID, "GLM-B-") {
 			continue
 		}
 		if mode == "all" || mode == "default" && !item.DefaultSkip || want[item.ID] {

@@ -1,6 +1,7 @@
 package glm54
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -23,7 +24,7 @@ func benchmarkCases() []suite.Case {
 	for _, sc := range scenarios {
 		cases = append(cases, probe("GLM-B-"+sc.name, "性能基准 "+sc.name, suite.GroupLatency,
 			"按输入长度测量完整流式请求", fmt.Sprintf("%d 并发，%d 个样本；以服务端 usage 验证输入规模", sc.concurrency, sc.samples),
-			"记录成功率及 TTFT、TPOT、TPS 的 P50/P95/P99；不套用其他模型的延迟门槛",
+			"任一样本失败则失败；样本不足、输入规模不符或无有效 TPOT 为证据不足；其余通过。时延及吞吐无硬门槛",
 			modelDoc, true, func(c *suite.CaseCtx) suite.Outcome { return benchmark(c, sc) }))
 	}
 	return cases
@@ -60,7 +61,7 @@ func benchmark(c *suite.CaseCtx, sc benchmarkScenario) suite.Outcome {
 			return o
 		}
 	}
-	for start < sc.samples && c.Err() == nil {
+	for start < sc.samples && c.Err() == nil && (c.CheckControl == nil || c.CheckControl() == nil) {
 		end := min(start+sc.concurrency, sc.samples)
 		var wg sync.WaitGroup
 		for i := start; i < end; i++ {
@@ -72,6 +73,9 @@ func benchmark(c *suite.CaseCtx, sc benchmarkScenario) suite.Outcome {
 		}
 		wg.Wait()
 		start = end
+		if c.Progress != nil {
+			c.Progress(start, sc.samples, "性能采样")
+		}
 	}
 	o := benchmarkOutcome(sc, evidence)
 	o.Evidence = append(calibration, o.Evidence...)
@@ -82,7 +86,7 @@ func benchmarkRequest(model string, repeats int) []byte {
 	prompt := strings.Repeat(" 山 海 云 石 江 林 风 月", repeats) + "\n仅回答 GLM54_OK，不要其它字符。"
 	body := request(prompt)
 	body["model"] = model
-	body["max_tokens"] = 1024
+	body["max_tokens"] = 4096
 	body["stream"] = true
 	body["stream_options"] = map[string]any{"include_usage": true}
 	wire, _ := json.Marshal(body)
@@ -98,7 +102,11 @@ func benchmarkCall(c *suite.CaseCtx, wire []byte, name string) suite.Evidence {
 	} else {
 		r = c.Client.ReplayChat(c, c.Target, wire, true, suite.TimeoutLarge)
 	}
-	return suite.Evidence{Label: name, Request: string(wire), Result: r}
+	request := string(wire)
+	if len(wire) > 2048 {
+		request = strings.ToValidUTF8(string(wire[:2048]), "") + fmt.Sprintf(" [截断，原始 %d 字节，SHA256=%x]", len(wire), sha256.Sum256(wire))
+	}
+	return suite.Evidence{Label: name, Request: request, Result: r}
 }
 
 func benchmarkInputMatches(sc benchmarkScenario, n int) bool {
@@ -131,6 +139,12 @@ func benchmarkOutcome(sc benchmarkScenario, evidence []suite.Evidence) suite.Out
 		}
 		sized++
 		samples["input_tokens"] = append(samples["input_tokens"], float64(r.Usage.PromptTokens))
+		if r.TTFTContentMs > 0 {
+			samples["ttft_content"] = append(samples["ttft_content"], float64(r.TTFTContentMs))
+		}
+		if r.E2EMs > 0 {
+			samples["e2e"] = append(samples["e2e"], float64(r.E2EMs))
+		}
 		if r.TTFTMs > 0 {
 			samples["ttft"] = append(samples["ttft"], float64(r.TTFTMs))
 			if elapsed := r.E2EMs - r.TTFTMs; elapsed > 0 && r.Usage.CompletionTokens > 1 {
@@ -149,7 +163,7 @@ func benchmarkOutcome(sc benchmarkScenario, evidence []suite.Evidence) suite.Out
 	if sized > 0 {
 		metrics["calibrated_input_tokens"] = suite.Percentile(samples["input_tokens"], 50)
 	}
-	for _, name := range []string{"ttft", "tpot", "otps"} {
+	for _, name := range []string{"ttft", "ttft_content", "e2e", "tpot", "otps"} {
 		values := samples[name]
 		metrics[name+"_samples"] = len(values)
 		for _, percentile := range []int{50, 95, 99} {
@@ -169,6 +183,7 @@ func benchmarkOutcome(sc benchmarkScenario, evidence []suite.Evidence) suite.Out
 		o = fail(summary, kept...)
 	case attempted < sc.samples || sized < successful || len(samples["tpot"]) == 0:
 		o = insufficient(summary, kept...)
+		metrics["assessment"] = "inconclusive"
 	default:
 		o = pass(summary, kept...)
 	}

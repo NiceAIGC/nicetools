@@ -69,7 +69,10 @@ func (m *Module) glmPlan(c *gin.Context, run Run, item CaseResult) (comparisonPl
 	}
 	for _, test := range glm54.Suite().Cases {
 		if test.ID == item.CaseID {
-			p.Eligible = !test.Disabled
+			p.Eligible = !test.Disabled && !strings.HasPrefix(test.ID, "GLM-B-")
+			if strings.HasPrefix(test.ID, "GLM-B-") {
+				p.Reason = "性能档需单独运行"
+			}
 			return p, profile, test, nil
 		}
 	}

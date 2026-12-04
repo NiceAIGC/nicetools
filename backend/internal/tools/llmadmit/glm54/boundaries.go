@@ -130,7 +130,7 @@ func (b studioBoundary) run(c *suite.CaseCtx) suite.Outcome {
 		code := strings.Trim(string(envelope.Error.Code), "\"")
 		if err == nil && r.HTTPStatus == http.StatusBadRequest && strings.TrimSpace(envelope.Error.Message) != "" &&
 			(code == "1210" || code == "1213" || code == "1214" ||
-				code == "MissingParameter" || code == "InvalidParameter" ||
+				((code == "MissingParameter" || code == "InvalidParameter") && isBoundaryParameterError(envelope.Error.Message)) ||
 				(code == "invalid_request" && isBoundaryParseError(envelope.Error.Message))) {
 			return pass("结构化参数错误 "+code, e)
 		}
@@ -144,4 +144,14 @@ func isBoundaryParseError(message string) bool {
 	message = strings.ToLower(strings.TrimSpace(message))
 	return strings.HasPrefix(message, "json: cannot unmarshal ") ||
 		(strings.HasPrefix(message, "field ") && strings.HasSuffix(message, " is required"))
+}
+
+func isBoundaryParameterError(message string) bool {
+	message = strings.ToLower(message)
+	for _, fragment := range []string{"parameter", "mismatch", "must be greater than", "messages cannot contain"} {
+		if strings.Contains(message, fragment) {
+			return true
+		}
+	}
+	return false
 }
