@@ -18,13 +18,14 @@ import (
 
 	"nicetools/backend/internal/module"
 	"nicetools/backend/internal/service"
+	"nicetools/backend/internal/tools/llmadmit/glm54"
 	"nicetools/backend/internal/tools/llmadmit/k3"
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
 
 // Suites 是准入标准注册表；新增标准在此加一行。
 func Suites() []suite.Suite {
-	return []suite.Suite{k3.Suite(), k3.K3V2Suite(), k3.ProSuite(), k3.ProV2Suite(), k3.ProV21Suite(), k3.ProV22Suite()}
+	return []suite.Suite{k3.Suite(), k3.K3V2Suite(), k3.ProSuite(), k3.ProV2Suite(), k3.ProV21Suite(), k3.ProV22Suite(), glm54.Suite()}
 }
 
 type Module struct {
@@ -40,7 +41,7 @@ func New() *Module { return &Module{} }
 func (m *Module) ID() string { return "llm-admission" }
 
 func (m *Module) Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&Run{}, &CaseResult{}, &CaseCfg{}, &CaseAttempt{}, &Setting{}, &DomainNote{}, &officialComparison{}, &personalOfficialKey{}); err != nil {
+	if err := db.AutoMigrate(&Run{}, &CaseResult{}, &CaseCfg{}, &CaseAttempt{}, &Setting{}, &DomainNote{}, &officialComparison{}, &personalOfficialKey{}, &glmBatch{}); err != nil {
 		return err
 	}
 	return backfillPrimaryDomains(db)
@@ -50,6 +51,9 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	m.db = d.DB
 	m.officialKey = d.Config.KimiOfficialAPIKey
 	m.officialKeyCipher = newOfficialKeyCipher(d.Config.KimiOfficialKeyEncryption)
+	if err := m.db.Model(&glmBatch{}).Where("state IN ?", []string{"running", "pausing"}).Update("state", "interrupted").Error; err != nil {
+		panic(err)
+	}
 	m.runner = NewRunner(d.DB, d.Service, Suites(), d.Config.PublicOrigin)
 	if n := m.readConcurrency(); n > 0 {
 		m.runner.SetConcurrency(n)
@@ -70,6 +74,10 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	read.GET("/official-key", m.officialKeyStatus)
 	write.PUT("/official-key", m.putOfficialKey)
 	write.DELETE("/official-key", m.deleteOfficialKey)
+	write.POST("/official-key/test", m.testOfficialProfile)
+	read.GET("/runs/:rid/glm-batch", m.readGLMBatch)
+	write.POST("/runs/:rid/glm-batch", m.createGLMBatch)
+	write.POST("/runs/:rid/glm-batch/:bid/:action", m.controlGLMBatch)
 	read.GET("/runs/:rid/attempts", m.caseAttempts)
 	read.GET("/runs/:rid/export/custom", m.exportCustom)
 	read.GET("/runs/:rid/export", m.export)
@@ -250,6 +258,11 @@ func (m *Module) media(c *gin.Context) {
 	var run Run
 	if err := m.db.Where("media_token = ?", c.Param("token")).First(&run).Error; err != nil {
 		c.AbortWithStatusJSON(404, gin.H{"error": "媒体不存在"})
+		return
+	}
+	if data, contentType, ok := glm54.Media(c.Param("name")); ok {
+		c.Header("Cache-Control", "private, no-store")
+		c.Data(200, contentType, data)
 		return
 	}
 	var data []byte
@@ -440,7 +453,13 @@ func normalizeBaseURL(raw string) string {
 		return raw
 	}
 	path := strings.TrimSuffix(u.Path, "/")
-	if !strings.HasSuffix(strings.ToLower(path), "/v1") {
+	// Accept either an API base or the complete Chat endpoint. GLM's native
+	// /api[/coding]/paas/v4 base must not acquire a spurious /v1 suffix.
+	if strings.HasSuffix(strings.ToLower(path), "/chat/completions") {
+		path = path[:len(path)-len("/chat/completions")]
+	}
+	lower := strings.ToLower(path)
+	if !strings.HasSuffix(lower, "/v1") && !strings.HasSuffix(lower, "/v4") && !strings.HasSuffix(lower, "/openai") {
 		path += "/v1"
 	}
 	u.Path = path

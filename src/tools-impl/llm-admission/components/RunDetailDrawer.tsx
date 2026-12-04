@@ -33,6 +33,7 @@ import {
   type Run,
 } from "../api";
 import OfficialComparison from "../OfficialComparison";
+import GLMBatchComparison from "../GLMBatchComparison";
 import EvidenceDetail from "../EvidenceDetail";
 import {
   caseLabel,
@@ -64,7 +65,7 @@ export default function RunDetailDrawer({
   const [caseQuery, setCaseQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [onlyFailed, setOnlyFailed] = useState(false);
-  const [toolbarPanel, setToolbarPanel] = useState<"export" | "retest" | "info" | null>(null);
+  const [toolbarPanel, setToolbarPanel] = useState<"export" | "retest" | "info" | "glm-batch" | null>(null);
   const [exportDetail, setExportDetail] = useState<ExportDetail>("brief");
   const [exportType, setExportType] = useState<ExportType>("masked");
   const [exportFormat, setExportFormat] = useState<ExportFormat>("pdf");
@@ -218,7 +219,7 @@ export default function RunDetailDrawer({
   const terminal = !!detail && ["succeeded", "failed", "aborted"].includes(detail.run.status);
   const pending = quality?.inconclusive ?? 0;
   const other = quality ? quality.observation + quality.unexecuted + quality.exempt : undefined;
-  const togglePanel = (panel: "export" | "retest" | "info") => setToolbarPanel((current) => current === panel ? null : panel);
+  const togglePanel = (panel: "export" | "retest" | "info" | "glm-batch") => setToolbarPanel((current) => current === panel ? null : panel);
   return (
     <Drawer isOpen={!!run} onOpenChange={(open) => { if (!open) onClose(); }} placement="right" size="5xl" hideCloseButton scrollBehavior="inside" classNames={{ base: "w-full sm:max-w-[clamp(36rem,64vw,54rem)]", body: "gap-2 px-4 pb-3 pt-3 sm:px-6" }}>
       <DrawerContent>
@@ -278,9 +279,11 @@ export default function RunDetailDrawer({
                     {terminal && <Button size="sm" variant="light" aria-expanded={toolbarPanel === "retest"} onPress={() => togglePanel("retest")}>
                       批量复测{picked.size ? `（${picked.size}）` : ""}
                     </Button>}
+                    {terminal && detail.run.suite === "glm-5.4-v1" && <Button size="sm" variant="light" aria-expanded={toolbarPanel === "glm-batch"} onPress={() => togglePanel("glm-batch")}>批量对照</Button>}
                     <Button size="sm" variant="light" aria-expanded={toolbarPanel === "export"} onPress={() => togglePanel("export")}>导出报告</Button>
                     <Button size="sm" variant="light" aria-expanded={toolbarPanel === "info"} onPress={() => togglePanel("info")}>任务信息</Button>
                   </div>
+                  {toolbarPanel === "glm-batch" && terminal && detail.run.suite === "glm-5.4-v1" && <GLMBatchComparison key={detail.run.id} runID={detail.run.id} />}
                   {toolbarPanel === "info" && (
                     <div className="shrink-0 space-y-1 rounded-medium border border-default-200 px-3 py-2 text-xs leading-relaxed text-default-600">
                       <p>任务 ID <span className="select-all font-mono">{detail.run.id}</span> · {displayTime(detail.run.created_at)}</p>
@@ -437,7 +440,7 @@ export default function RunDetailDrawer({
                             type="button"
                             aria-expanded={isExpanded}
                             aria-controls={isExpanded ? `case-detail-${row.case_id}` : undefined}
-                            className="grid min-h-10 min-w-0 flex-1 grid-cols-[3.5rem_3.25rem_minmax(0,1fr)_1rem] items-center gap-x-2 px-1 py-1.5 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary sm:grid-cols-[3.75rem_4.25rem_minmax(0,1fr)_6.5rem_3rem_1rem] sm:gap-x-3 sm:pr-3"
+                            className="grid min-h-10 min-w-0 flex-1 grid-cols-[3.5rem_minmax(0,1fr)_1rem] items-center gap-x-2 px-1 py-1.5 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary sm:grid-cols-[3.75rem_minmax(4.25rem,1fr)_minmax(0,1.8fr)_5.5rem_3rem_1rem] sm:gap-x-3 sm:pr-3"
                             onClick={() => setExpanded((prev) => {
                               const next = new Set(prev);
                               if (next.has(row.case_id)) next.delete(row.case_id); else next.add(row.case_id);
@@ -445,19 +448,20 @@ export default function RunDetailDrawer({
                             })}
                           >
                             <StatusPill tone={tone}>{resultLabel}</StatusPill>
-                            <span className="whitespace-nowrap font-mono text-[11px] text-default-600 sm:text-xs">{row.case_id}</span>
-                            <span title={row.name} className="min-w-0 truncate font-medium">{row.name}</span>
+                            <span title={row.case_id} className="col-start-2 min-w-0 truncate font-mono text-[11px] text-default-600 sm:text-xs">{row.case_id}</span>
+                            <span title={row.name} className="col-start-2 row-start-2 min-w-0 truncate font-medium sm:col-start-3 sm:row-start-1">{row.name}</span>
                             <span className="hidden truncate text-xs text-default-600 sm:block">
                               {level}{hasFormatWarning && <span className="ml-1 text-warning-700">格式警告</span>}
                             </span>
                             <span className="hidden text-right text-xs tabular-nums text-default-500 sm:block">{row.duration_ms > 0 ? `${Math.round(row.duration_ms / 1000)}s` : "—"}</span>
-                            <span aria-hidden="true" className={`mx-auto block size-1.5 rotate-45 border-b border-r border-default-500 ${isExpanded ? "rotate-[225deg]" : ""}`} />
+                            <span aria-hidden="true" className={`col-start-3 row-start-1 mx-auto block size-1.5 rotate-45 border-b border-r border-default-500 sm:col-start-6 ${isExpanded ? "rotate-[225deg]" : ""}`} />
                           </button>
                         </div>
                         {isExpanded && (
                           <div id={`case-detail-${row.case_id}`} className="border-t border-default-100">
                             <div className="space-y-1 px-3 py-2 text-xs text-default-600">
-                              <p className="break-words text-sm font-medium text-foreground sm:sr-only">{row.name}</p>
+                              <p className="break-all font-mono">{row.case_id}</p>
+                              <p className="break-words text-sm font-medium text-foreground">{row.name}</p>
                               <p className="sm:hidden">{level}{row.duration_ms > 0 && ` · ${Math.round(row.duration_ms / 1000)}s`}{hasFormatWarning && " · 格式警告"}</p>
                               {row.summary && <p className="break-words leading-relaxed">{row.summary}</p>}
                             </div>

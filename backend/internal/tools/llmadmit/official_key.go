@@ -20,6 +20,9 @@ import (
 type personalOfficialKey struct {
 	UserID    uint   `gorm:"primaryKey;autoIncrement:false"`
 	Encrypted []byte `gorm:"not null"`
+	Provider  string
+	BaseURL   string
+	Model     string
 }
 
 func newOfficialKeyCipher(config string) cipher.AEAD {
@@ -45,26 +48,34 @@ func (m *Module) effectiveOfficialKey(c *gin.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if row.BaseURL != "" && row.BaseURL != kimiOfficialBase {
+		return m.officialKey, nil
+	}
+	return m.decryptOfficialKey(row)
+}
+
+func (m *Module) decryptOfficialKey(row personalOfficialKey) (string, error) {
 	aead := m.officialKeyCipher
 	if aead == nil || len(row.Encrypted) < aead.NonceSize() {
 		return "", errors.New("personal official key encryption unavailable")
 	}
 	nonce, ciphertext := row.Encrypted[:aead.NonceSize()], row.Encrypted[aead.NonceSize():]
-	key, err := aead.Open(nil, nonce, ciphertext, []byte(fmt.Sprint(user.ID)))
+	key, err := aead.Open(nil, nonce, ciphertext, []byte(fmt.Sprint(row.UserID)))
 	return string(key), err
 }
 
 func (m *Module) officialKeyStatus(c *gin.Context) {
 	user := module.CurrentUser(c)
-	var personal int64
+	var profile personalOfficialKey
 	if user != nil {
-		if err := m.db.Model(&personalOfficialKey{}).Where("user_id = ?", user.ID).Count(&personal).Error; err != nil {
+		if err := m.db.Select("user_id", "provider", "base_url", "model").First(&profile, user.ID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			module.Fail(c, service.DBError(err))
 			return
 		}
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"personal": personal > 0, "shared": m.officialKey != "", "can_save": user != nil && m.officialKeyCipher != nil})
+	c.JSON(http.StatusOK, gin.H{"personal": profile.UserID != 0, "shared": m.officialKey != "", "can_save": user != nil && m.officialKeyCipher != nil,
+		"provider": profile.Provider, "base_url": profile.BaseURL, "model": profile.Model})
 }
 
 func (m *Module) putOfficialKey(c *gin.Context) {
@@ -78,15 +89,19 @@ func (m *Module) putOfficialKey(c *gin.Context) {
 		module.Fail(c, service.Problem(503, "服务端尚未启用个人 Key 加密存储"))
 		return
 	}
-	var input struct {
-		Key string `json:"key"`
-	}
+	var input officialProfileInput
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	if err := c.ShouldBindJSON(&input); err != nil {
 		module.Fail(c, service.Problem(400, "请输入有效的官方 Key"))
 		return
 	}
 	key := strings.TrimSpace(input.Key)
+	if input.Provider != "" || input.BaseURL != "" || input.Model != "" {
+		if err := input.validate(); err != nil {
+			module.Fail(c, service.Problem(400, err.Error()))
+			return
+		}
+	}
 	if key == "" || len(key) > 256 || strings.ContainsAny(key, " \t\r\n") {
 		module.Fail(c, service.Problem(400, "请输入有效的官方 Key"))
 		return
@@ -96,7 +111,7 @@ func (m *Module) putOfficialKey(c *gin.Context) {
 		module.Fail(c, service.Problem(500, "暂时无法保存 Key"))
 		return
 	}
-	row := personalOfficialKey{UserID: user.ID, Encrypted: aead.Seal(nonce, nonce, []byte(key), []byte(fmt.Sprint(user.ID)))}
+	row := personalOfficialKey{UserID: user.ID, Encrypted: aead.Seal(nonce, nonce, []byte(key), []byte(fmt.Sprint(user.ID))), Provider: input.Provider, BaseURL: input.BaseURL, Model: input.Model}
 	if err := m.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
 		module.Fail(c, service.DBError(err))
 		return

@@ -39,18 +39,20 @@ type comparisonSample struct {
 }
 
 type officialComparison struct {
-	ID          uint             `json:"id"`
-	RunID       string           `gorm:"index:idx_llmadmit_compare" json:"run_id"`
-	CaseID      string           `gorm:"index:idx_llmadmit_compare" json:"case_id"`
-	Model       string           `json:"model"`
-	RequestSHA  string           `json:"request_sha256"`
-	MaxTokens   int              `json:"max_tokens"`
-	Protocol    string           `json:"protocol,omitempty"`
-	StartedAt   time.Time        `json:"started_at"`
-	Status      string           `json:"status"`
-	Supplier    comparisonSample `gorm:"serializer:json" json:"supplier"`
-	Official    comparisonSample `gorm:"serializer:json" json:"official"`
-	Differences []string         `gorm:"serializer:json" json:"differences"`
+	ID          uint                   `json:"id"`
+	BatchID     uint                   `gorm:"index" json:"batch_id,omitempty"`
+	RunID       string                 `gorm:"index:idx_llmadmit_compare" json:"run_id"`
+	CaseID      string                 `gorm:"index:idx_llmadmit_compare" json:"case_id"`
+	Model       string                 `json:"model"`
+	RequestSHA  string                 `json:"request_sha256"`
+	MaxTokens   int                    `json:"max_tokens"`
+	Protocol    string                 `json:"protocol,omitempty"`
+	StartedAt   time.Time              `json:"started_at"`
+	Status      string                 `json:"status"`
+	Supplier    comparisonSample       `gorm:"serializer:json" json:"supplier"`
+	Official    comparisonSample       `gorm:"serializer:json" json:"official"`
+	Differences []string               `gorm:"serializer:json" json:"differences"`
+	GLM         *glmComparisonEvidence `gorm:"serializer:json" json:"glm,omitempty"`
 }
 
 func (officialComparison) TableName() string { return "tool_llmadmit_official_comparisons" }
@@ -64,6 +66,7 @@ type comparisonPlan struct {
 	OfficialModel string              `json:"official_model,omitempty"`
 	Requests      []comparisonRequest `json:"requests,omitempty"`
 	Latest        *officialComparison `json:"latest,omitempty"`
+	WholeCase     bool                `json:"whole_case,omitempty"`
 }
 
 func planComparison(run Run, row CaseResult, configured bool) comparisonPlan {
@@ -120,6 +123,10 @@ func (m *Module) getComparison(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if run.Suite == "glm-5.4-v1" {
+		m.getGLMComparison(c, run, item)
+		return
+	}
 	officialKey, keyErr := m.effectiveOfficialKey(c)
 	if keyErr != nil {
 		module.Fail(c, service.Problem(503, "无法读取个人官方 Key，请更换或删除后重试"))
@@ -148,6 +155,10 @@ func (m *Module) startComparison(c *gin.Context) {
 	}
 	if c.ShouldBindJSON(&input) != nil || !input.Confirm {
 		module.Fail(c, service.Problem(400, "请确认本次请求范围"))
+		return
+	}
+	if run.Suite == "glm-5.4-v1" {
+		m.startGLMComparison(c, run, item)
 		return
 	}
 	officialKey, keyErr := m.effectiveOfficialKey(c)

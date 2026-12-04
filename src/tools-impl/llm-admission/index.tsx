@@ -71,7 +71,9 @@ function normalizeGateway(raw: string): string {
   try {
     const u = new URL(value);
     const path = u.pathname.replace(/\/$/, "");
-    if (!/\/v1$/i.test(path) && !/\/openai$/i.test(path)) u.pathname = `${path}/v1`;
+    const lower = path.toLowerCase();
+    if (lower.endsWith("/chat/completions")) u.pathname = path.slice(0, -"/chat/completions".length);
+    else if (!lower.endsWith("/v1") && !lower.endsWith("/v4") && !lower.endsWith("/openai")) u.pathname = `${path}/v1`;
     return u.toString().replace(/\/$/, "");
   } catch {
     return value.replace(/\/$/, "");
@@ -80,7 +82,8 @@ function normalizeGateway(raw: string): string {
 
 function caseInScopes(cs: SuiteCase, scopes: ReadonlySet<string>): boolean {
   return scopes.size > 0 && (isGate(cs) || scopes.has(ALL_SCOPES) || scopes.has(cs.group) ||
-    (scopes.has("video") && cs.capability === "video"));
+    (scopes.has("video") && (cs.capability === "video" || cs.id.startsWith("GLM-V-"))) ||
+    (scopes.has("image") && cs.id.startsWith("GLM-I-")));
 }
 
 function defaultCases(cases: SuiteCase[], scopes: ReadonlySet<string>): Set<string> {
@@ -437,11 +440,14 @@ export default function LlmAdmission() {
           <h2 className="text-xl font-semibold">大模型准入测试</h2>
           <p className="mt-1 text-xs text-default-400">{standardDisplayName(suite.id, suite.name)} · 按分组执行，失败不终止，最终汇总裁决</p>
         </div>
-        <div className="ml-auto inline-flex rounded-full border border-default-200 bg-default-50 p-1">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <OfficialKeySettings />
+          <div className="inline-flex rounded-full border border-default-200 bg-default-50 p-1">
           <Button size="sm" radius="full" variant={view === "new" ? "solid" : "light"} color={view === "new" ? "primary" : "default"} onPress={() => setView("new")}>提交测试</Button>
           <Button size="sm" radius="full" variant={view === "reports" ? "solid" : "light"} color={view === "reports" ? "primary" : "default"} onPress={() => setView("reports")}>
             测试报告{reportStats.runs > 0 ? ` (${reportStats.runs})` : ""}
           </Button>
+          </div>
         </div>
       </div>
 
@@ -517,7 +523,6 @@ export default function LlmAdmission() {
                 </Select>
               </div>
 
-              <div><OfficialKeySettings /></div>
               <div className="rounded-large border border-default-200">
                 <button type="button" className="flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => setCasesOpen((v) => !v)} aria-expanded={casesOpen}>
                   <div className="min-w-0 flex-1">

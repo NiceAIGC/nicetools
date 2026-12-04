@@ -278,6 +278,12 @@ export type ComparisonSample = {
   stream_complete?: boolean;
 };
 
+export type GLMComparisonSide = {
+  status: string;
+  summary: string;
+  evidence?: { label: string; request: string; result: { http_status: number; request_id?: string; raw?: string; e2e_ms?: number; usage?: unknown } }[];
+};
+
 export type OfficialComparisonResult = {
   id: number;
   status: string;
@@ -287,6 +293,7 @@ export type OfficialComparisonResult = {
   differences: string[];
   request_sha256: string;
   protocol?: string;
+  glm?: { official_model: string; official_base: string; supplier: GLMComparisonSide; official: GLMComparisonSide };
 };
 
 export type ComparisonPlan = {
@@ -296,6 +303,7 @@ export type ComparisonPlan = {
   case_name: string;
   supplier_model: string;
   official_model?: string;
+  whole_case?: boolean;
   requests?: { id: string; label: string; protocol: string; stream: boolean; max_tokens: number; reason?: string }[];
   latest?: OfficialComparisonResult;
 };
