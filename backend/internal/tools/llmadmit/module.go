@@ -3,6 +3,7 @@
 package llmadmit
 
 import (
+	"crypto/cipher"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ func Suites() []suite.Suite {
 
 type Module struct {
 	officialKey       string
+	officialKeyCipher cipher.AEAD
 	activeComparisons sync.Map
 	runner            *Runner
 	db                *gorm.DB
@@ -38,7 +40,7 @@ func New() *Module { return &Module{} }
 func (m *Module) ID() string { return "llm-admission" }
 
 func (m *Module) Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&Run{}, &CaseResult{}, &CaseCfg{}, &CaseAttempt{}, &Setting{}, &DomainNote{}, &officialComparison{}); err != nil {
+	if err := db.AutoMigrate(&Run{}, &CaseResult{}, &CaseCfg{}, &CaseAttempt{}, &Setting{}, &DomainNote{}, &officialComparison{}, &personalOfficialKey{}); err != nil {
 		return err
 	}
 	return backfillPrimaryDomains(db)
@@ -47,6 +49,7 @@ func (m *Module) Migrate(db *gorm.DB) error {
 func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	m.db = d.DB
 	m.officialKey = d.Config.KimiOfficialAPIKey
+	m.officialKeyCipher = newOfficialKeyCipher(d.Config.KimiOfficialKeyEncryption)
 	m.runner = NewRunner(d.DB, d.Service, Suites(), d.Config.PublicOrigin)
 	if n := m.readConcurrency(); n > 0 {
 		m.runner.SetConcurrency(n)
@@ -64,6 +67,9 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	read.GET("/runs/:rid/cases/:cid/evidence", m.caseEvidence)
 	read.GET("/runs/:rid/cases/:cid/official-comparison", m.getComparison)
 	write.POST("/runs/:rid/cases/:cid/official-comparison", m.startComparison)
+	read.GET("/official-key", m.officialKeyStatus)
+	write.PUT("/official-key", m.putOfficialKey)
+	write.DELETE("/official-key", m.deleteOfficialKey)
 	read.GET("/runs/:rid/attempts", m.caseAttempts)
 	read.GET("/runs/:rid/export/custom", m.exportCustom)
 	read.GET("/runs/:rid/export", m.export)

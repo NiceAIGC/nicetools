@@ -32,7 +32,6 @@ import {
   type ExportType,
   type Run,
 } from "../api";
-import { useAuth } from "../../../auth/AuthContext";
 import OfficialComparison from "../OfficialComparison";
 import EvidenceDetail from "../EvidenceDetail";
 import {
@@ -58,8 +57,6 @@ export default function RunDetailDrawer({
   onChanged: () => void;
   onRetest: (draft: BatchRetest) => void;
 }) {
-  const { session } = useAuth();
-  const canCompare = session?.user?.role === "admin";
   const [detail, setDetail] = useState<{ run: Run; cases: CaseRow[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -223,7 +220,7 @@ export default function RunDetailDrawer({
   const other = quality ? quality.observation + quality.unexecuted + quality.exempt : undefined;
   const togglePanel = (panel: "export" | "retest" | "info") => setToolbarPanel((current) => current === panel ? null : panel);
   return (
-    <Drawer isOpen={!!run} onOpenChange={(open) => { if (!open) onClose(); }} placement="right" size="5xl" hideCloseButton scrollBehavior="inside" classNames={{ base: "w-full sm:max-w-6xl", body: "gap-2 px-4 pb-3 pt-3 sm:px-6" }}>
+    <Drawer isOpen={!!run} onOpenChange={(open) => { if (!open) onClose(); }} placement="right" size="5xl" hideCloseButton scrollBehavior="inside" classNames={{ base: "w-full sm:max-w-[clamp(36rem,64vw,54rem)]", body: "gap-2 px-4 pb-3 pt-3 sm:px-6" }}>
       <DrawerContent>
         {(close) => (
           <>
@@ -479,17 +476,17 @@ export default function RunDetailDrawer({
                                 >
                                   复测此细则
                                 </Button>
-                                {canCompare && <Button size="sm" variant="flat" aria-expanded={comparisonCase === row.case_id}
+                                <Button size="sm" variant="flat" aria-expanded={comparisonCase === row.case_id}
                                   onPress={() => setComparisonCase((id) => id === row.case_id ? "" : row.case_id)}>
                                   与官方对照
-                                </Button>}
+                                </Button>
                                 <span className="text-[11px] text-default-400">{preserveReport ? "复测结果单独保存，原报告保留初测裁决。" : "「复测此细则」会更新当前报告。"}</span>
                               </div>
                             )}
                             {row.review_reason && <p className="px-2 py-1 text-xs text-default-600">{row.review_reason}</p>}
                             {row.score_status && <p className="px-2 py-1 text-xs text-default-600">评分说明 · {{passed: "通过", failed: "未通过", inconclusive: "证据不足", observation: "仅诊断"}[row.score_status]}</p>}
                             {latestRecheck && <p className="px-2 py-1 text-xs text-default-600">复测 #{latestRecheck.attempt_no} · {latestRecheck.score_grade ? latestRecheck.score_grade + " · 单项复测 · " : ""}{latestRecheck.summary}</p>}
-                            {canCompare && <OfficialComparison key={`${detail.run.id}:${row.case_id}`} runID={detail.run.id} caseID={row.case_id} open={comparisonCase === row.case_id} />}
+                            <OfficialComparison key={`${detail.run.id}:${row.case_id}`} runID={detail.run.id} caseID={row.case_id} open={comparisonCase === row.case_id} />
                             <EvidenceDetail runId={detail.run.id} row={row} />
                           </div>
                         )}

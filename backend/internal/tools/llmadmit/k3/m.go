@@ -1130,9 +1130,9 @@ const (
 )
 
 type videoLimitResult struct {
-	limitBytes      int
-	supported       bool
-	unsupportedURL  bool
+	limitBytes     int
+	supported      bool
+	unsupportedURL bool
 	// untested 表示 URL 通道因缺少公开媒体地址而没有发出任何请求。
 	untested        bool
 	probes          int
@@ -1414,9 +1414,9 @@ func m30BVideoChannels(c *suite.CaseCtx) suite.Outcome {
 
 // M-B3：70k token 前缀预热，0/30/60/120/300s 检查点；TTL ≥ 30s。
 func mB3CacheTTL(c *suite.CaseCtx) suite.Outcome {
-	prefix, err := cachedPrefix(c, 70000)
+	prefix, _, calibration, err := fillPromptEvidence(c, 70000)
 	if err != nil {
-		return fail("前缀构造失败: "+err.Error(), nil)
+		return pendingAudit("缓存前缀校准失败："+err.Error(), calibration...)
 	}
 	body := func() map[string]any {
 		return map[string]any{
@@ -1431,6 +1431,7 @@ func mB3CacheTTL(c *suite.CaseCtx) suite.Outcome {
 	checkpoints := []int{0, 30, 60, 120, 300}
 	curve := []map[string]any{}
 	hitAt30 := false
+	validDelayed := 0
 	previous := 0
 	for idx, sec := range checkpoints {
 		if c.Progress != nil {
@@ -1438,8 +1439,10 @@ func mB3CacheTTL(c *suite.CaseCtx) suite.Outcome {
 		}
 		// 2 秒切片等待，保证暂停/终止可在 TTL 探测期间生效。
 		for remaining := sec - previous; remaining > 0; remaining -= 2 {
-			if err := c.CheckControl(); err != nil {
-				return pass("TTL 探测被中断", map[string]any{"decay_curve": curve}, evidence...)
+			if sControlled(c) || c.Err() != nil {
+				out := pendingAudit("TTL 探测在等待检查点时中断", evidence...)
+				out.Metrics["decay_curve"] = curve
+				return out
 			}
 			if c.Progress != nil {
 				waited := sec - remaining
@@ -1450,21 +1453,29 @@ func mB3CacheTTL(c *suite.CaseCtx) suite.Outcome {
 		previous = sec
 		r, retries := chatTimeout(c, body(), suite.TimeoutLarge)
 		evidence = append(evidence, ev(fmt.Sprintf("%ds", sec), body(), r, retries))
-		rate, cached, prompt := 0.0, 0, 0
-		if r.Usage != nil {
-			cached, prompt = r.Usage.CachedTokens, r.Usage.PromptTokens
-			if prompt > 0 {
-				rate = float64(cached) * 100 / float64(prompt)
+		sample := map[string]any{"seconds": sec}
+		cache := inspectCache(r, "M-B3")
+		if r.HTTPStatus == 200 && r.ErrKind == "" && r.Usage != nil && r.Usage.PromptTokens > 0 && cache.Read != nil && len(cache.Conflicts) == 0 {
+			cached, prompt := *cache.Read, r.Usage.PromptTokens
+			sample["cached_tokens"], sample["prompt_tokens"] = cached, prompt
+			sample["hit_rate_percent"] = float64(cached) * 100 / float64(prompt)
+			if sec >= 30 {
+				validDelayed++
+				hitAt30 = hitAt30 || cached > 0
 			}
 		}
-		curve = append(curve, map[string]any{"seconds": sec, "hit_rate_percent": rate, "cached_tokens": cached, "prompt_tokens": prompt})
-		if sec >= 30 && rate > 0 {
-			hitAt30 = true
-		}
+		curve = append(curve, sample)
 	}
 	metrics := map[string]any{"decay_curve": curve}
 	if !hitAt30 {
-		return fail("TTL < 30s", []suite.Defect{{Level: "P1", Expect: "≥30s 有命中", Actual: "30s 起 cached=0", Attribution: "upstream"}}, evidence...)
+		if validDelayed < len(checkpoints)-1 {
+			out := pendingAudit(fmt.Sprintf("30 秒及以后有效缓存读数 %d/%d，无法区分未命中和缺少计量", validDelayed, len(checkpoints)-1), evidence...)
+			out.Metrics["decay_curve"] = curve
+			return out
+		}
+		out := fail("TTL < 30s", []suite.Defect{{Level: "P1", Expect: "≥30s 有命中", Actual: "30s 起 cached=0", Attribution: "upstream"}}, evidence...)
+		out.Metrics = metrics
+		return out
 	}
 	return pass("TTL ≥ 30s", metrics, evidence...)
 }
@@ -1472,9 +1483,9 @@ func mB3CacheTTL(c *suite.CaseCtx) suite.Outcome {
 // M-B4：multiturn / suffix 两场景，各 1 预热 + 5 测量，覆盖率 ≥80%。
 // 重复前缀（repeat）已由性能基准的 cache_hit_rate_percent 观测，不再单独重复。
 func mB4CacheScenarios(c *suite.CaseCtx) suite.Outcome {
-	prefix, err := cachedPrefix(c, 2048)
+	prefix, _, calibration, err := fillPromptEvidence(c, 2048)
 	if err != nil {
-		return fail("前缀构造失败: "+err.Error(), nil)
+		return pendingAudit("缓存前缀校准失败，未进入覆盖率测量："+err.Error(), calibration...)
 	}
 	scenarios := []struct {
 		name  string
@@ -1493,24 +1504,39 @@ func mB4CacheScenarios(c *suite.CaseCtx) suite.Outcome {
 	}
 	var evidence []suite.Evidence
 	var defects []suite.Defect
+	var missing []string
 	metrics := map[string]any{}
 	for idx, sc := range scenarios {
 		if c.Progress != nil {
 			c.Progress(idx*6, len(scenarios)*6, sc.name+" 预热")
 		}
-		r, retries := chat(c, sc.build(0))
-		evidence = append(evidence, ev(sc.name+" 预热", sc.build(0), r, retries))
+		warm := sc.build(0)
+		r, retries := chat(c, warm)
+		evidence = append(evidence, ev(sc.name+" 预热", warm, r, retries))
+		if r.HTTPStatus != 200 || r.ErrKind != "" || r.Usage == nil || r.Usage.PromptTokens <= 0 {
+			missing = append(missing, sc.name+" 预热未取得有效输入计量")
+			continue
+		}
 		prompt, cached := 0, 0
+		valid := 0
 		for i := range 5 {
 			if c.Progress != nil {
 				c.Progress(idx*6+i+1, len(scenarios)*6, fmt.Sprintf("%s 测量 %d/5", sc.name, i+1))
 			}
-			r, retries := chat(c, sc.build(i))
-			evidence = append(evidence, ev(fmt.Sprintf("%s 测量 %d", sc.name, i+1), sc.build(i), r, retries))
-			if r.Usage != nil {
+			body := sc.build(i)
+			r, retries := chat(c, body)
+			evidence = append(evidence, ev(fmt.Sprintf("%s 测量 %d", sc.name, i+1), body, r, retries))
+			cache := inspectCache(r, "M-B4")
+			if r.HTTPStatus == 200 && r.ErrKind == "" && r.Usage != nil && r.Usage.PromptTokens > 0 && cache.Read != nil && len(cache.Conflicts) == 0 {
 				prompt += r.Usage.PromptTokens
-				cached += r.Usage.CachedTokens
+				cached += *cache.Read
+				valid++
 			}
+		}
+		metrics[sc.name+"_valid_samples"] = valid
+		if valid != 5 {
+			missing = append(missing, fmt.Sprintf("%s 有效缓存样本 %d/5，缺失读取计量、响应异常或计数冲突", sc.name, valid))
+			continue
 		}
 		rate := 0.0
 		if prompt > 0 {
@@ -1525,6 +1551,13 @@ func mB4CacheScenarios(c *suite.CaseCtx) suite.Outcome {
 			defects = append(defects, suite.Defect{Level: "P2", Expect: sc.name + " 覆盖率 ≥80%（换尾部也应复用前缀缓存）", Actual: fmt.Sprintf("%.1f%%", rate), Attribution: "upstream"})
 		}
 	}
+	if len(missing) > 0 {
+		out := pendingAudit(strings.Join(missing, "；"), evidence...)
+		for key, value := range metrics {
+			out.Metrics[key] = value
+		}
+		return out
+	}
 	metrics["cache_format_compliant"] = len(defects) == 0
 	metrics["cache_format_issue_count"] = len(defects)
 	if len(defects) > 0 {
@@ -1532,7 +1565,9 @@ func mB4CacheScenarios(c *suite.CaseCtx) suite.Outcome {
 		suffix := metrics["suffix_hit_rate_percent"].(float64)
 		if multiturn == 0 && suffix == 0 {
 			// 没有任何缓存命中读数时不能把“格式问题”当通过；这是缓存功能未生效。
-			return fail("两场景均未观测到缓存命中", []suite.Defect{{Level: "P1", Expect: "至少一个缓存场景覆盖率 >0", Actual: "multiturn=0%, suffix=0%", Attribution: "upstream"}}, evidence...)
+			out := fail("两场景均未观测到缓存命中", []suite.Defect{{Level: "P1", Expect: "至少一个缓存场景覆盖率 >0", Actual: "multiturn=0%, suffix=0%", Attribution: "upstream"}}, evidence...)
+			out.Metrics = metrics
+			return out
 		}
 		return passWithWarnings("缓存功能已观测；存在前缀换尾部/格式兼容性差异（P2）", metrics, defects, evidence...)
 	}

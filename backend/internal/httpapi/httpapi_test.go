@@ -50,6 +50,7 @@ func setup(t *testing.T, modules ...module.Module) *fixture {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Port: "8080", DBPath: filepath.Join(root, "db.sqlite"), StaticDir: static, CatalogPath: catalog, AdminUsername: "admin", AdminPassword: adminPassword}
+	cfg.KimiOfficialKeyEncryption = os.Getenv("NICETOOLS_TEST_OFFICIAL_KEY_ENCRYPTION")
 	db, err := store.Open(cfg)
 	if err != nil {
 		t.Fatal(err)

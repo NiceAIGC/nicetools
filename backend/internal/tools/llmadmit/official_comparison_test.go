@@ -11,53 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
-
-	"nicetools/backend/internal/model"
 	"nicetools/backend/internal/tools/llmadmit/k3"
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
-
-func TestOfficialComparisonRoutesRequireActiveAdmin(t *testing.T) {
-	runner, st := setupRunner(t)
-	run := Run{ID: "permission-fixture", Suite: "k3-v1", Model: "kimi-k3", Status: runSucceeded}
-	if err := st.DB.Create(&run).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DB.Create(&CaseResult{RunID: run.ID, CaseID: "M-02"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	m := &Module{runner: runner, db: st.DB}
-	for _, tc := range []struct {
-		name      string
-		user      *model.User
-		get, post int
-	}{
-		{"guest", nil, 403, 403},
-		{"member", &model.User{Role: "user"}, 403, 403},
-		{"disabled admin", &model.User{Role: "admin", Disabled: true}, 403, 403},
-		{"admin without configured key", &model.User{Role: "admin"}, 200, 409},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			engine := gin.New()
-			engine.Use(func(c *gin.Context) { c.Set("user", tc.user) })
-			engine.GET("/:rid/:cid", m.getComparison)
-			engine.POST("/:rid/:cid", m.startComparison)
-			for _, check := range []struct {
-				method string
-				want   int
-			}{{http.MethodGet, tc.get}, {http.MethodPost, tc.post}} {
-				req := httptest.NewRequest(check.method, "/"+run.ID+"/M-02", strings.NewReader(`{"confirm":true}`))
-				req.Header.Set("Content-Type", "application/json")
-				w := httptest.NewRecorder()
-				engine.ServeHTTP(w, req)
-				if w.Code != check.want {
-					t.Fatalf("%s returned HTTP %d, want %d: %s", check.method, w.Code, check.want, w.Body.String())
-				}
-			}
-		})
-	}
-}
 
 func TestOfficialComparisonSameBodyAndIndependentStorage(t *testing.T) {
 	const key = "mock-official-key-private"

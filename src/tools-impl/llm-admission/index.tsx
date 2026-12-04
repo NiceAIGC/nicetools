@@ -11,6 +11,7 @@ import {
   Select,
   SelectItem,
   Spinner,
+  Tooltip,
 } from "@heroui/react";
 
 import {
@@ -23,12 +24,14 @@ import {
 } from "./api";
 import type { BatchRetest } from "./api";
 import ReportPage from "./components/ReportPage";
+import OfficialKeySettings from "./OfficialKeySettings";
 import {
   caseCategory,
   categoryLabel,
   levelNote,
   standardDisplayName,
   isK3Standard,
+  statusLabel,
 } from "./lib/report";
 
 // 目标信息本地保存（含密钥，仅存本机浏览器），刷新/重开不丢。
@@ -247,6 +250,7 @@ export default function LlmAdmission() {
   const selectedScope = hasSelectedCases ? scopedCases.filter((cs) => isGate(cs) || selectedCases.has(cs.id)) : [];
   const runnableNonGate = selectedScope.some((cs) => !isGate(cs) && isRunnable(cs));
   const plannedCases = runnableNonGate ? selectedScope.filter(isRunnable) : [];
+  const unplannedCases = selectedScope.filter((cs) => !plannedCases.includes(cs));
   const chosenCapabilities = (suite?.capabilities ?? []).filter((cap) => selectedScope.some((cs) =>
     cs.capability === cap.key && !cs.disabled && !(batch ? overrides[cs.id] : cs.default_mode)));
   const chosenPresets = (suite?.presets ?? []).filter((item) => scopes.has(item.key || ALL_SCOPES));
@@ -389,7 +393,7 @@ export default function LlmAdmission() {
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      await createRun({
+      const run = await createRun({
         base_url: baseURL,
         api_key: apiKey,
         model,
@@ -413,7 +417,7 @@ export default function LlmAdmission() {
       setTaskNote("");
       setDomainNoteDirty(false);
       domainNoteDirtyRef.current = false;
-      addToast({ title: "测试已启动，正在加入队列" });
+      addToast({ title: `测试已提交 · ${statusLabel[run.status]}` });
       setView("reports");
     } catch (e) {
       addToast({ title: (e as Error).message, color: "danger" });
@@ -511,26 +515,9 @@ export default function LlmAdmission() {
                   renderValue={(items) => <span className="block truncate">{items.map((item) => item.textValue).join("、")}</span>}>
                   {suite.presets.map((p) => <SelectItem key={p.key || ALL_SCOPES} description={p.hint}>{p.label}</SelectItem>)}
                 </Select>
-                <Input
-                  className="sm:col-span-2"
-                  label="域名备注（该域名共享）"
-                  maxLength={120}
-                  placeholder="如：张三的渠道；留空保存可清除"
-                  value={domainNote}
-                  onValueChange={(value) => { setDomainNote(value); setDomainNoteDirty(true); domainNoteDirtyRef.current = true; }}
-                  description={profileLoading ? "正在读取该域名已有备注…" : detectedDomain ? (domainNote ? `已自动带入 ${detectedDomain} 的域名备注；修改会同步到该域名所有任务` : `${detectedDomain} 暂无域名备注`) : "输入网关地址后自动带出该域名已有备注"}
-                />
-                <Input
-                  className="sm:col-span-2"
-                  label="本次任务备注（可选）"
-                  maxLength={120}
-                  placeholder="如：二次复测"
-                  value={taskNote}
-                  onValueChange={setTaskNote}
-                  description="只属于本次任务，不影响域名备注"
-                />
               </div>
 
+              <div><OfficialKeySettings /></div>
               <div className="rounded-large border border-default-200">
                 <button type="button" className="flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => setCasesOpen((v) => !v)} aria-expanded={casesOpen}>
                   <div className="min-w-0 flex-1">
@@ -620,12 +607,35 @@ export default function LlmAdmission() {
             </div>}
             <div className="flex flex-col gap-1 text-sm">
               <div className="flex justify-between gap-3"><span className="text-default-400">域名</span><span className="truncate text-right font-mono">{detectedDomain || (() => { try { return new URL(baseURL).host || "—"; } catch { return "—"; } })()}</span></div>
-              <div className="flex justify-between gap-3"><span className="text-default-400">域名备注</span><span className="max-w-[220px] truncate text-right">{domainNote || "—"}</span></div>
-              <div className="flex justify-between gap-3"><span className="text-default-400">任务备注</span><span className="max-w-[220px] truncate text-right">{taskNote || "—"}</span></div>
               <div className="flex justify-between gap-3"><span className="text-default-400">模型</span><span className="truncate text-right">{model || "—"}</span></div>
               <div className="flex justify-between gap-3"><span className="shrink-0 text-default-400">范围</span><span className="text-right">{scopeLabel}</span></div>
               <div className="flex justify-between gap-3"><span className="text-default-400">用例</span><span className="tabular-nums">已选 {selectedScope.length} · 计划执行 {plannedCases.length} 项</span></div>
-              <div className="flex justify-between gap-3"><span className="text-default-400">预计耗时</span><span className="tabular-nums">{estimateMinutes(suite, plannedCases)}</span></div>
+              <div className="flex justify-between gap-3">
+                <span className="flex items-center gap-1 text-default-400">
+                  预计耗时
+                  <Tooltip content="按用例分组粗估，不含排队。长用例可能耗时更久。">
+                    <button type="button" aria-label="预计耗时说明" className="inline-grid size-4 place-items-center rounded-full border border-default-300 text-[10px] text-default-600">?</button>
+                  </Tooltip>
+                </span>
+                <span className="tabular-nums">{estimateMinutes(suite, plannedCases)}</span>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-1 text-sm">
+                <label id="admission-domain-note-label" htmlFor="admission-domain-note">域名备注</label>
+                <Tooltip content="同一域名下的任务共享此备注，清空后提交可移除备注。">
+                  <button type="button" aria-label="域名备注共享规则" className="inline-grid size-4 place-items-center rounded-full border border-default-300 text-[10px] text-default-600">?</button>
+                </Tooltip>
+              </div>
+              <Input id="admission-domain-note" aria-labelledby="admission-domain-note-label" size="sm" maxLength={120}
+                placeholder="供应商 A" value={domainNote}
+                onValueChange={(value) => { setDomainNote(value); setDomainNoteDirty(true); domainNoteDirtyRef.current = true; }}
+                description={profileLoading ? "正在读取域名备注…" : undefined} />
+            </div>
+            <div className="space-y-1">
+              <label id="admission-task-note-label" htmlFor="admission-task-note" className="block text-sm">任务备注</label>
+              <Input id="admission-task-note" aria-labelledby="admission-task-note-label" size="sm" maxLength={120}
+                placeholder="视频复测" value={taskNote} onValueChange={setTaskNote} />
             </div>
             {chosenCapabilities.length > 0 &&
               <details><summary className="cursor-pointer text-xs">确认模型支持的能力</summary>
@@ -635,12 +645,22 @@ export default function LlmAdmission() {
                   )}
                 </div>
               </details>}
-            {selectedScope.length > plannedCases.length && <p className="text-xs text-default-500">未计划执行 {selectedScope.length - plannedCases.length} 项。请检查书面回填项、管理员默认跳过或豁免设置。</p>}
+            {unplannedCases.length > 0 && (
+              <details className="text-xs text-default-600">
+                <summary className="cursor-pointer">未计划执行 {unplannedCases.length} 项</summary>
+                <ul className="mt-2 max-h-36 list-disc space-y-1 overflow-y-auto pl-4">
+                  {unplannedCases.map((cs) => {
+                    const mode = batch ? overrides[cs.id] : cs.default_mode;
+                    const reason = isWrittenCase(cs) ? "书面回填，不发送请求"
+                      : isRunnable(cs) ? "没有可执行的非闸门用例"
+                      : `${batch ? "复测设置" : "管理员设置"}${mode === "exempt" ? "豁免" : "跳过"}`;
+                    return <li key={cs.id}>{cs.id} {cs.name} · {reason}</li>;
+                  })}
+                </ul>
+              </details>
+            )}
             {!runnableNonGate && <p className="text-xs text-default-500">请选择至少一个可执行的非闸门用例。</p>}
-            {runnableNonGate && <p className="text-xs text-default-400">耗时按分组粗估，不含排队。长用例实际耗时可能高于估计。</p>}
-            <p className="text-xs text-default-400">提交后自动排队；暂停任务不会阻塞队列。</p>
             <Button color="primary" isLoading={submitting} isDisabled={!baseURL || !apiKey || !validModel || !runnableNonGate} onPress={submit}>{batch ? "提交复测" : "开始测试"}</Button>
-            {reportStats.active > 0 && <p className="text-xs text-warning">当前有 {reportStats.active} 个活跃任务，新任务会排队。</p>}
           </div>
         </div>
       ) : (

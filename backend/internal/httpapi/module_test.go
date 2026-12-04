@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -141,4 +144,72 @@ func TestLlmAdmissionModulePolicy(t *testing.T) {
 	}
 	// 写接口走 CSRF：无 token 403。
 	expect(t, guest.request("POST", "/api/tools/llm-admission/runs", map[string]any{"base_url": "http://x", "api_key": "k"}, false), 403)
+}
+
+func TestOfficialComparisonInheritsAdmissionPermission(t *testing.T) {
+	t.Setenv("NICETOOLS_TEST_OFFICIAL_KEY_ENCRYPTION", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	f := setup(t, llmadmit.New())
+	admin := f.admin()
+	user := createUser(t, admin, "admission-tester", "user", nil)
+	member := f.client()
+	member.login(user.Username, adminPassword)
+	run := llmadmit.Run{ID: "comparison-policy", Status: "succeeded", Suite: "k3-v1", Model: "kimi-k3", BaseURL: "https://supplier.example.test/v1"}
+	if err := f.store.DB.Create(&run).Error; err != nil {
+		t.Fatal(err)
+	}
+	const raw = `{"max_tokens":32,"messages":[],"model":"kimi-k3"}`
+	evidence, err := json.Marshal([]any{map[string]any{
+		"request": raw,
+		"result":  map[string]any{"endpoint": "/chat/completions", "request_headers": map[string]string{"Content-Length": strconv.Itoa(len(raw))}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.DB.Create(&llmadmit.CaseResult{RunID: run.ID, CaseID: "M-02", Evidence: string(evidence)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const tool = "/api/tools/llm-admission"
+	url := tool + "/runs/" + run.ID + "/cases/M-02/official-comparison"
+	input := map[string]bool{"confirm": true}
+	policy := service.PolicyInput{Enabled: true, MemberVisible: true, MemberUse: false, GuestVisible: true}
+	expect(t, admin.request("PUT", "/api/admin/tools/llm-admission", policy, true), 200)
+	expect(t, member.request("GET", url, nil, false), 403)
+	expect(t, member.request("POST", url, input, true), 403)
+	policy.MemberUse = true
+	expect(t, admin.request("PUT", "/api/admin/tools/llm-admission", policy, true), 200)
+	plan := member.request("GET", url, nil, false)
+	expect(t, plan, 200)
+	if !strings.Contains(plan.Body.String(), `"configured":false`) || !strings.Contains(plan.Body.String(), `"eligible":true`) {
+		t.Fatalf("missing configuration status: %s", plan.Body)
+	}
+	expect(t, member.request("POST", url, input, false), 403)
+	blocked := member.request("POST", url, input, true)
+	expect(t, blocked, 409)
+	if !strings.Contains(blocked.Body.String(), "尚未配置") {
+		t.Fatalf("missing configuration hint: %s", blocked.Body)
+	}
+	guest := f.client()
+	expect(t, guest.request("GET", url, nil, false), 403)
+	keyURL := tool + "/official-key"
+	for _, secret := range []string{"fixture-personal-first", "fixture-personal-replacement"} {
+		input := map[string]string{"key": secret}
+		expect(t, member.request("PUT", keyURL, input, false), 403)
+		resp := member.request("PUT", keyURL, input, true)
+		expect(t, resp, 200)
+		if !strings.Contains(resp.Body.String(), `"personal":true`) || strings.Contains(resp.Body.String(), secret) {
+			t.Fatalf("unexpected key status: %s", resp.Body)
+		}
+		plan := member.request("GET", url, nil, false)
+		expect(t, plan, 200)
+		if !strings.Contains(plan.Body.String(), `"configured":true`) {
+			t.Fatalf("personal key was not applied: %s", plan.Body)
+		}
+	}
+	other := admin.request("GET", keyURL, nil, false)
+	expect(t, other, 200)
+	if !strings.Contains(other.Body.String(), `"personal":false`) {
+		t.Fatalf("personal key leaked across users: %s", other.Body)
+	}
+	expect(t, member.request("DELETE", keyURL, nil, true), 200)
+	expect(t, member.request("POST", url, input, true), 409)
 }

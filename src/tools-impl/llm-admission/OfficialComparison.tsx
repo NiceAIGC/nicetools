@@ -69,7 +69,8 @@ export default function OfficialComparison({ runID, caseID, open }: { runID: str
           <div><dt className="inline">供应商模型 </dt><dd className="inline font-mono">{plan.supplier_model}</dd></div>
           <div><dt className="inline">官方模型 </dt><dd className="inline font-mono">{plan.official_model || "—"}</dd></div>
         </dl>
-        {plan.reason && <p className="text-default-700">{plan.reason}</p>}
+        {!plan.configured && <p role="status" className="text-warning-700">服务端尚未配置 Kimi 官方 Key，请联系维护人员。</p>}
+        {!plan.eligible && plan.reason && <p className="text-default-700">{plan.reason}</p>}
         {!!plan.requests?.length && <label className="block space-y-1">
           <span>留档请求</span>
           <select className="block w-full rounded-small border border-default-200 bg-content1 px-2 py-1" value={selected} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
@@ -80,8 +81,8 @@ export default function OfficialComparison({ runID, caseID, open }: { runID: str
           </select>
         </label>}
         {request && <p>供应商与官方各发 1 次，原请求输出上限 {request.max_tokens} Token。</p>}
-        {plan.eligible && plan.configured && <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" color="primary" variant="flat" isLoading={busy} isDisabled={!request} onPress={run}>运行对照</Button>
+        {plan.eligible && <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" color="primary" variant="flat" isLoading={busy} isDisabled={!request || !plan.configured} onPress={run}>运行对照</Button>
         </div>}
       </>}
       {error && <p role="alert" className="text-danger">{error}</p>}

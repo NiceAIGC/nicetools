@@ -12,6 +12,7 @@ type Config struct {
 	Port                                                                       string
 	DBPath, StaticDir, CatalogPath, AdminUsername, AdminPassword, PublicOrigin string
 	KimiOfficialAPIKey                                                         string
+	KimiOfficialKeyEncryption                                                  string
 	CookieSecure                                                               bool
 }
 
@@ -20,8 +21,9 @@ func Load() (Config, error) {
 		Port: value("PORT", "8080"), DBPath: value("DB_PATH", "./data/nicetools.db"),
 		StaticDir: value("STATIC_DIR", "../dist"), CatalogPath: value("TOOL_CATALOG", "../src/tools/catalog.json"),
 		AdminUsername: value("ADMIN_USERNAME", "admin"), AdminPassword: os.Getenv("ADMIN_PASSWORD"),
-		PublicOrigin:       os.Getenv("PUBLIC_ORIGIN"),
-		KimiOfficialAPIKey: strings.TrimSpace(os.Getenv("KIMI_OFFICIAL_API_KEY")),
+		PublicOrigin:              os.Getenv("PUBLIC_ORIGIN"),
+		KimiOfficialAPIKey:        strings.TrimSpace(os.Getenv("KIMI_OFFICIAL_API_KEY")),
+		KimiOfficialKeyEncryption: strings.TrimSpace(os.Getenv("KIMI_OFFICIAL_KEY_ENCRYPTION")),
 	}
 	port, err := strconv.Atoi(c.Port)
 	if err != nil || port < 1 || port > 65535 {

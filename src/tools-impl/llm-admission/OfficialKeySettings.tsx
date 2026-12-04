@@ -1,0 +1,59 @@
+import { useEffect, useState } from "react";
+import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/react";
+import { json, toolApi } from "../../api/client";
+
+type KeyStatus = { personal: boolean; shared: boolean; can_save: boolean };
+const getStatus = () => toolApi<KeyStatus>("llm-admission", "/official-key");
+
+export default function OfficialKeySettings() {
+  const [status, setStatus] = useState<KeyStatus>();
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void getStatus().then(setStatus).catch(() => setError("无法读取官方 Key 配置状态"));
+  }, []);
+
+  const description = status?.personal ? "已配置个人 Key" : status?.shared ? "使用共享 Key" : status ? "未配置" : error || "读取中";
+  const change = async (remove: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      setStatus(await toolApi<KeyStatus>("llm-admission", "/official-key", remove ? { method: "DELETE" } : json("PUT", { key })));
+      setKey("");
+      setOpen(false);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <>
+    <Button size="sm" variant="flat" onPress={() => {
+      setOpen(true);
+      setError("");
+      void getStatus().then(setStatus).catch(() => setError("无法读取官方 Key 配置状态"));
+    }}>Kimi 官方 Key · {description}</Button>
+    <Modal isOpen={open} isDismissable={!busy} isKeyboardDismissDisabled={busy} onOpenChange={(next) => {
+      if (!next && !busy) { setOpen(false); setKey(""); }
+    }}>
+      <ModalContent>
+        <ModalHeader>Kimi 官方 Key</ModalHeader>
+        <ModalBody>
+          <p className="text-sm text-default-600">{description}。有个人 Key 时优先使用，删除后恢复共享配置。</p>
+          {status?.can_save && <Input type="password" label={status.personal ? "新的个人 Key" : "个人 Key"} value={key}
+            onValueChange={setKey} maxLength={256} autoComplete="off" isDisabled={busy} />}
+          {status && !status.can_save && <p className="text-sm text-warning">请登录并确认服务端已启用个人 Key 加密存储。</p>}
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        </ModalBody>
+        <ModalFooter>
+          {status?.personal && <Button color="danger" variant="light" isDisabled={busy} onPress={() => void change(true)}>删除个人 Key</Button>}
+          <Button color="primary" isLoading={busy} isDisabled={!status?.can_save || !key.trim()} onPress={() => void change(false)}>保存</Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
+  </>;
+}
