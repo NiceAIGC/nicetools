@@ -20,7 +20,7 @@ func wireReply(w http.ResponseWriter, content, reasoning, finish string, calls [
 		if calls != nil {
 			msg["tool_calls"] = calls
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg, "finish_reason": finish}}, "usage": usage})
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "glm-5.4", "choices": []any{map[string]any{"message": msg, "finish_reason": finish}}, "usage": usage})
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -91,6 +91,8 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 				switch test.ID {
 				case "G54-JSON":
 					content = `{"sum":42,"label":"glm54"}`
+				case "G54-SYSTEM":
+					content = "SYSTEM_OK"
 				case "G54-THINK-LOW", "G54-THINK-HIGH", "G54-THINK-MAX":
 					content = "323"
 					if b["reasoning_effort"] != strings.ToLower(strings.TrimPrefix(test.ID, "G54-THINK-")) {

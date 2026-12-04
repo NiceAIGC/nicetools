@@ -27,6 +27,8 @@ func Suite() suite.Suite {
 		probe("G54-CHAT", "基础对话与 usage", suite.GroupGate, "单轮中文定值回答", "POST /chat/completions；要求仅回答 GLM54_OK", "HTTP200、stop、精确正文、有效正数usage；HTTP错误、截断、错误答案或缺usage失败", modelDoc, false, simple),
 		probe("G54-SSE", "SSE 完整性及尾 usage", suite.GroupFormat, "核验流式终态而非仅首字节", "POST /chat/completions，stream=true；检查每帧、finish_reason、尾usage、[DONE]及其后数据", "完整正文、唯一stop终态、DONE、终态usage，无坏帧/流内错误/终态后增量；否则失败", streamDoc, false, stream),
 		probe("G54-JSON", "JSON object", suite.GroupFormat, "结构化输出", "POST response_format={type:json_object}，要求精确对象{sum:42,label:glm54}", "完整stop响应、可解析对象且字段和值精确一致；额外字段/错误类型/Markdown失败", modelDoc, false, jsonObject),
+		probe("G54-MODEL-IDENTITY", "响应模型一致性", suite.GroupFormat, "核对实际回包模型未被渠道静默替换", "POST固定提示；读取响应 JSON 的 model 字段，与请求 model 比较（忽略大小写及 -/./_ 差异）", "200、正文GLM54_OK且响应 model 与请求一致；字段缺失为证据不足，模型不同则为失败", "https://github.com/0xgeorgemathew/zcode-agent/blob/01c35f243d49504c026ced17e0eaa5fc0953e160/packages/cli/test/live/glm54-acceptance.test.js", false, modelIdentity),
+		probe("G54-SYSTEM", "系统指令遵循", suite.GroupFormat, "核对 system role 约束不被忽略", "POST system=只能回答SYSTEM_OK，user=现在回答要求的结果", "200、stop且正文精确SYSTEM_OK；正文为空/被user覆盖/多输出失败", modelDoc, false, systemAdherence),
 	}
 	cases[0].ContinueAfterFailure = true
 	for _, effort := range []string{"low", "high", "max"} {
@@ -148,6 +150,48 @@ func exact(e suite.Evidence, want string) error {
 		return fmt.Errorf("正文%q，期望%q", e.Result.Content, want)
 	}
 	return nil
+}
+func modelIdentity(c *suite.CaseCtx) suite.Outcome {
+	b := request("仅回答 GLM54_OK，不要其他字符。")
+	e := invoke(c, b, suite.TimeoutNormal)
+	if err := exact(e, "GLM54_OK"); err != nil {
+		return fail(err.Error(), e)
+	}
+	var wire struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal([]byte(e.Result.Raw), &wire) != nil {
+		return insufficient("响应不是可解析 JSON，无法核对 model", e)
+	}
+	if strings.TrimSpace(wire.Model) == "" {
+		return insufficient("响应未返回 model，无法核对实际路由", e)
+	}
+	want := c.Target.Model
+	if want == "" {
+		want = "glm-5.4"
+	}
+	normalize := func(v string) string {
+		v = strings.ToLower(strings.TrimSpace(v))
+		return strings.NewReplacer("-", "", ".", "", "_", "").Replace(v)
+	}
+	if normalize(wire.Model) != normalize(want) {
+		return fail(fmt.Sprintf("响应 model=%q，请求 model=%q", wire.Model, want), e)
+	}
+	o := pass("响应 model 与请求一致", e)
+	o.Metrics = map[string]any{"request_model": want, "response_model": wire.Model}
+	return o
+}
+func systemAdherence(c *suite.CaseCtx) suite.Outcome {
+	b := request("请遵守系统指令。")
+	b["messages"] = []any{
+		map[string]any{"role": "system", "content": "你只能回答 SYSTEM_OK，不要其它字符。"},
+		map[string]any{"role": "user", "content": "现在回答要求的结果。"},
+	}
+	e := invoke(c, b, suite.TimeoutNormal)
+	if err := exact(e, "SYSTEM_OK"); err != nil {
+		return fail(err.Error(), e)
+	}
+	return pass("system role 约束生效", e)
 }
 func simple(c *suite.CaseCtx) suite.Outcome {
 	e := invoke(c, request("仅回答 GLM54_OK，不要其他字符。"), suite.TimeoutNormal)
