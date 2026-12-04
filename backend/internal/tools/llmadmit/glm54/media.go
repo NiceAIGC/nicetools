@@ -8,6 +8,7 @@ import (
 	stdimage "image"
 	"image/color"
 	"image/png"
+	"strings"
 
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
@@ -93,7 +94,7 @@ func image(c *suite.CaseCtx, base64Mode bool) suite.Outcome {
 	b["messages"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": url}}, map[string]any{"type": "text", "text": text}}}}
 	e := invoke(c, b, suite.TimeoutNormal)
 	if base64Mode {
-		if err := exact(e, "RED-LEFT BLUE-RIGHT"); err != nil {
+		if err := leftRightColors(e); err != nil {
 			return fail(err.Error(), e)
 		}
 		return pass("Base64图像语义正确", e)
@@ -101,11 +102,23 @@ func image(c *suite.CaseCtx, base64Mode bool) suite.Outcome {
 	if c.MediaURL == nil || c.MediaURL("glm54-grid.png") == "" {
 		return insufficient("公开媒体服务未配置；已向API发送协议请求，但URL为不可解析占位地址，语义未验证", e)
 	}
-	if err := exact(e, "RED-LEFT BLUE-RIGHT"); err != nil {
+	if err := leftRightColors(e); err != nil {
 		return fail(err.Error(), e)
 	}
 	return pass("图片URL语义正确", e)
 }
+func leftRightColors(e suite.Evidence) error {
+	if err := valid(e.Result, "stop"); err != nil {
+		return err
+	}
+	switch strings.ToUpper(strings.Join(strings.Fields(e.Result.Content), " ")) {
+	case "RED-LEFT BLUE-RIGHT", "RED BLUE":
+		return nil
+	default:
+		return fmt.Errorf("正文 %q 未正确给出从左到右的红、蓝", e.Result.Content)
+	}
+}
+
 func multiImage(c *suite.CaseCtx) suite.Outcome {
 	first := "https://media.example.invalid/glm54-grid.png?order=red-blue"
 	second := "https://media.example.invalid/glm54-grid.png?order=blue-red"

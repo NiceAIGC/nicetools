@@ -40,7 +40,7 @@ func studioBoundaries() []studioBoundary {
 func boundaryCases() []suite.Case {
 	var cases []suite.Case
 	for _, item := range studioBoundaries() {
-		expect := "HTTP 400，结构化业务错误消息和 1210/1213/1214 参数类错误码。限流、鉴权、非 JSON 错误或接受无效输入均失败。"
+		expect := "HTTP 400，结构化业务错误消息和 原生或兼容网关的参数类错误码。限流、鉴权、非 JSON 错误或接受无效输入均失败。"
 		switch item.Rule {
 		case "text":
 			expect = "HTTP 200、stop、正文非空、usage 计量自洽。"
@@ -129,7 +129,8 @@ func (b studioBoundary) run(c *suite.CaseCtx) suite.Outcome {
 		err := json.Unmarshal([]byte(r.Raw), &envelope)
 		code := strings.Trim(string(envelope.Error.Code), "\"")
 		if err == nil && r.HTTPStatus == http.StatusBadRequest && strings.TrimSpace(envelope.Error.Message) != "" &&
-			(code == "1210" || code == "1213" || code == "1214") {
+			(code == "1210" || code == "1213" || code == "1214" ||
+				code == "MissingParameter" || code == "InvalidParameter" || code == "invalid_request") {
 			return pass("结构化参数错误 "+code, e)
 		}
 		return fail(fmt.Sprintf("%s 未得到预期的结构化参数拒绝（HTTP %d，业务码 %q）", b.Field, r.HTTPStatus, code), e)

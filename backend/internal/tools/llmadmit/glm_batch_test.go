@@ -91,7 +91,7 @@ func TestGLMBatchScopes(t *testing.T) {
 		ids   []string
 		count int
 	}{
-		{"default", nil, 32}, {"all", nil, 90},
+		{"default", nil, 32}, {"all", nil, 98},
 		{"selected", []string{"G54-LONG-OUTPUT", "G54-CHAT", "G54-CHAT"}, 2},
 	} {
 		cases, err := glmBatchCases(tc.mode, tc.ids)

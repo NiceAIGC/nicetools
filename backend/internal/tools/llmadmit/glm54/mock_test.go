@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
@@ -24,6 +26,10 @@ func wireReply(w http.ResponseWriter, content, reasoning, finish string, calls [
 	w.Header().Set("Content-Type", "text/event-stream")
 	frame := func(v any) { b, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", b) }
 	frame(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": content, "reasoning_content": reasoning}}}})
+	if prompt >= 4000 {
+		w.(http.Flusher).Flush()
+		time.Sleep(2 * time.Millisecond)
+	}
 	for index, call := range calls {
 		f := call["function"].(map[string]any)
 		args := f["arguments"].(string)
@@ -77,6 +83,11 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 				content, reason, finish := "GLM54_OK", " reasoning\nverbatim \t", "stop"
 				var calls []map[string]any
 				prompt, cached := 100, 0
+				if size, ok := strings.CutPrefix(test.ID, "GLM-B-"); ok {
+					k, _ := strconv.Atoi(strings.TrimSuffix(size, "K"))
+					prompt = k * 1000
+					time.Sleep(2 * time.Millisecond)
+				}
 				switch test.ID {
 				case "G54-JSON":
 					content = `{"sum":42,"label":"glm54"}`

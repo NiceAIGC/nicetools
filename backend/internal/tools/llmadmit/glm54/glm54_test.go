@@ -36,8 +36,8 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 	if s.ID != "glm-5.4-v1" || s.Name != "智谱 GLM-5.4" || s.DefaultModel != "glm-5.4" {
 		t.Fatalf("identity: %+v", s)
 	}
-	if len(s.Cases) != 90 {
-		t.Fatalf("expected 90 cases, got %d", len(s.Cases))
+	if len(s.Cases) != 98 {
+		t.Fatalf("expected 98 cases, got %d", len(s.Cases))
 	}
 	ids := map[string]bool{}
 	defaultCases := map[string]bool{}

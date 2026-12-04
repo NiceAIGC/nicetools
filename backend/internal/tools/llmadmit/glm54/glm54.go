@@ -52,6 +52,7 @@ func Suite() suite.Suite {
 		probe("G54-LOAD", "并发负载观察", suite.GroupLatency, "可选并发稳定性，非官方SLA", "8个并发POST定值请求，每次单独留档；不配置无限请求", "8次均完整正确且usage有效才通过；429/超时/错误答案真实失败，记录成功率及E2E分位数", modelDoc, true, func(c *suite.CaseCtx) suite.Outcome { return stability(c, 8, true) }),
 	)
 	cases = append(cases, boundaryCases()...)
+	cases = append(cases, benchmarkCases()...)
 	return suite.Suite{ID: "glm-5.4-v1", Name: "智谱 GLM-5.4", DefaultModel: "glm-5.4", Cases: cases, Presets: []suite.Preset{
 		{Key: suite.PresetAll, Label: "全部测试", Hint: "独立GLM协议、工具、媒体、缓存和稳定性；昂贵项默认不勾选"},
 		{Key: suite.PresetFormat, Label: "功能与协议", Hint: "对话、思考、工具、编程及媒体"},
@@ -227,13 +228,22 @@ func replay(c *suite.CaseCtx) suite.Outcome {
 	return pass("原样reasoning回放后答案正确", e, f)
 }
 func coding(c *suite.CaseCtx) suite.Outcome {
-	b := request(`请设计lower_bound(已排序数组中第一个>=target的位置)算法。仅输出JSON，algorithm="lower_bound"，invariant="first_ge"，results给出四组索引：([],3),([1,2,4,4],4),([1,2,4,4],5),([1,2,4,4],0)。不要代码或额外字段。`)
+	b := request(`请设计lower_bound(已排序数组中第一个>=target的位置)算法。仅输出JSON，algorithm="lower_bound"，invariant="first_ge"，results必须为四个整数的一维数组，只包含以下四组输入的返回索引：([],3),([1,2,4,4],4),([1,2,4,4],5),([1,2,4,4],0)。不要代码或额外字段。`)
 	b["response_format"] = map[string]any{"type": "json_object"}
 	e := invoke(c, b, suite.TimeoutNormal)
-	if err := object(e, `{"algorithm":"lower_bound","invariant":"first_ge","results":[0,2,4,0]}`); err != nil {
+	if err := object(e, `{"algorithm":"lower_bound","invariant":"first_ge","results":[0,2,4,0]}`); err != nil &&
+		!codingTuplesMatch(e) {
 		return fail(err.Error(), e)
 	}
 	return pass("算法描述及边界样例确定性正确；未执行生成代码", e)
+}
+
+func codingTuplesMatch(e suite.Evidence) bool {
+	if valid(e.Result, "stop") != nil {
+		return false
+	}
+	want := `{"algorithm":"lower_bound","invariant":"first_ge","results":[[[],3,0],[[1,2,4,4],4,2],[[1,2,4,4],5,4],[[1,2,4,4],0,0]]}`
+	return object(e, want) == nil
 }
 
 func codeFix(c *suite.CaseCtx) suite.Outcome {
