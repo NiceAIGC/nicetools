@@ -250,6 +250,7 @@ func TestStudioBoundaryRejectsUnrelatedErrors(t *testing.T) {
 		{500, `{"error":{"code":1210,"message":"server error"}}`},
 		{400, `{"error":{"code":1301,"message":"unrelated error"}}`},
 		{400, "<html>Bad request</html>"},
+		{400, `{"error":{"code":"invalid_request","message":"unknown model"}}`},
 		{200, `{"choices":[{"message":{"content":"accepted invalid input"},"finish_reason":"stop"}]}`},
 	} {
 		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -324,6 +325,30 @@ func TestNegativeEvidenceNotPassed(t *testing.T) {
 					t.Fatal("length tool was executed/replayed")
 				}
 			})
+		})
+	}
+}
+
+func TestBoundaryProductionRejectionReplay(t *testing.T) {
+	for _, sample := range []struct{ source, body string }{
+		{"format-missing_type", `{"error":{"code":"MissingParameter","message":"missing response_format.type"}}`},
+		{"max_tokens-zero", `{"error":{"code":"InvalidParameter","message":"max_completion_tokens must be greater than 0"}}`},
+		{"messages-empty", `{"error":{"code":"invalid_request","message":"field messages is required"}}`},
+		{"messages-object", `{"error":{"code":"invalid_request","message":"json: cannot unmarshal object into Go struct field messages"}}`},
+	} {
+		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(400)
+			fmt.Fprint(w, sample.body)
+		}, func(c *suite.CaseCtx) {
+			for _, item := range studioBoundaries() {
+				if item.Source == sample.source {
+					if got := item.run(c); got.Status != suite.StatusPassed {
+						t.Fatalf("structured parameter rejection: %s", got.Summary)
+					}
+					return
+				}
+			}
+			t.Fatal("production replay fixture missing")
 		})
 	}
 }

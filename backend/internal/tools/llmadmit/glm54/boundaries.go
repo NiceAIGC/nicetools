@@ -130,9 +130,18 @@ func (b studioBoundary) run(c *suite.CaseCtx) suite.Outcome {
 		code := strings.Trim(string(envelope.Error.Code), "\"")
 		if err == nil && r.HTTPStatus == http.StatusBadRequest && strings.TrimSpace(envelope.Error.Message) != "" &&
 			(code == "1210" || code == "1213" || code == "1214" ||
-				code == "MissingParameter" || code == "InvalidParameter" || code == "invalid_request") {
+				code == "MissingParameter" || code == "InvalidParameter" ||
+				(code == "invalid_request" && isBoundaryParseError(envelope.Error.Message))) {
 			return pass("结构化参数错误 "+code, e)
 		}
 		return fail(fmt.Sprintf("%s 未得到预期的结构化参数拒绝（HTTP %d，业务码 %q）", b.Field, r.HTTPStatus, code), e)
 	}
+}
+
+// Compatibility gateways can use invalid_request for unrelated errors. Only
+// recognize the input-parser forms observed for these malformed requests.
+func isBoundaryParseError(message string) bool {
+	message = strings.ToLower(strings.TrimSpace(message))
+	return strings.HasPrefix(message, "json: cannot unmarshal ") ||
+		(strings.HasPrefix(message, "field ") && strings.HasSuffix(message, " is required"))
 }
