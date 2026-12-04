@@ -334,12 +334,12 @@ func TestNegativeEvidenceNotPassed(t *testing.T) {
 
 func TestBoundaryProductionRejectionReplay(t *testing.T) {
 	for _, sample := range []struct{ source, body string }{
-		{"format-missing_type", `{"error":{"code":"MissingParameter","message":"missing response_format.type parameter"}}`},
+		{"thinking-type", `{"error":{"code":"MissingParameter","message":"missing thinking.type parameter"}}`},
 		{"max_tokens-zero", `{"error":{"code":"InvalidParameter","message":"max_completion_tokens must be greater than 0"}}`},
 		{"messages-empty", `{"error":{"code":"invalid_request","message":"field messages is required"}}`},
 		{"messages-object", `{"error":{"code":"invalid_request","message":"json: cannot unmarshal object into Go struct field messages"}}`},
 		{"thinking-type", `{"error":{"code":"VALIDATION_ERROR","message":"***.type must be enabled, adaptive, or disabled"}}`},
-		{"format-unknown", `{"error":{"code":"INVALID_REQUEST_FORMAT","message":"Invalid request: response_format.type: unknown variant xml"}}`},
+		{"message-user-content_type", `{"error":{"code":"INVALID_REQUEST_FORMAT","message":"Invalid request: messages[0]: data did not match any variant"}}`},
 		{"stop-type", `{"error":{"code":"400","message":"JSON parse error: Cannot construct instance of java.util.ArrayList"}}`},
 	} {
 		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -362,7 +362,7 @@ func TestBoundaryProductionRejectionReplay(t *testing.T) {
 func TestBoundaryAcceptRequiresHTTP200(t *testing.T) {
 	var item *studioBoundary
 	for _, candidate := range studioBoundaries() {
-		if candidate.Source == "top_p-invalid_0" {
+		if candidate.Source == "tool_choice-none" {
 			c := candidate
 			item = &c
 			break

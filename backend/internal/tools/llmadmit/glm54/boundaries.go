@@ -63,7 +63,6 @@ func boundaryCases() []suite.Case {
 func defaultStudioBoundary(source string) bool {
 	switch source {
 	case "messages-missing", "messages-object", // 序列化漏字段或把数组变成对象
-		"stream-type", "format-missing_type", // SSE 开关和 JSON 格式对象
 		"tools-missing_function", // 转发不完整工具
 		"max_tokens-one":
 		return true
