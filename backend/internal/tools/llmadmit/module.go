@@ -3,6 +3,7 @@
 package llmadmit
 
 import (
+	"crypto/cipher"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -18,17 +19,19 @@ import (
 
 	"nicetools/backend/internal/module"
 	"nicetools/backend/internal/service"
+	"nicetools/backend/internal/tools/llmadmit/glm54"
 	"nicetools/backend/internal/tools/llmadmit/k3"
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
 
 // Suites 是准入标准注册表；新增标准在此加一行。
 func Suites() []suite.Suite {
-	return []suite.Suite{k3.Suite(), k3.K3V2Suite(), k3.ProSuite(), k3.ProV2Suite(), k3.ProV21Suite(), k3.ProV22Suite()}
+	return []suite.Suite{k3.Suite(), k3.K3V2Suite(), k3.ProSuite(), k3.ProV2Suite(), k3.ProV21Suite(), k3.ProV22Suite(), glm54.Suite()}
 }
 
 type Module struct {
 	officialKey       string
+	officialKeyCipher cipher.AEAD
 	activeComparisons sync.Map
 	runner            *Runner
 	db                *gorm.DB
@@ -41,7 +44,7 @@ func New() *Module { return &Module{} }
 func (m *Module) ID() string { return "llm-admission" }
 
 func (m *Module) Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&Run{}, &CaseResult{}, &CaseCfg{}, &CaseAttempt{}, &Setting{}, &DomainNote{}, &officialComparison{}); err != nil {
+	if err := db.AutoMigrate(&Run{}, &CaseResult{}, &CaseCfg{}, &CaseAttempt{}, &Setting{}, &DomainNote{}, &officialComparison{}, &personalOfficialKey{}, &glmBatch{}); err != nil {
 		return err
 	}
 	return backfillPrimaryDomains(db)
@@ -50,6 +53,7 @@ func (m *Module) Migrate(db *gorm.DB) error {
 func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	m.db = d.DB
 	m.officialKey = d.Config.KimiOfficialAPIKey
+	m.officialKeyCipher = newOfficialKeyCipher(d.Config.KimiOfficialKeyEncryption)
 	m.runner = NewRunner(d.DB, d.Service, Suites(), d.Config.PublicOrigin)
 	if n := m.readConcurrency(); n > 0 {
 		m.runner.SetConcurrency(n)
@@ -62,8 +66,13 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	m.standby = d.Config.Standby && !(d.Config.SlotID != "" && m.slotPromoted())
 	if m.standby {
 		m.runner.EnterStandby()
-	} else if err := m.runner.Recover(); err != nil {
-		panic(err)
+	} else {
+		if err := m.recoverGLMBatches(); err != nil {
+			panic(err)
+		}
+		if err := m.runner.Recover(); err != nil {
+			panic(err)
+		}
 	}
 
 	read.GET("/suites", m.suites)
@@ -74,6 +83,13 @@ func (m *Module) Register(read, write, pub *gin.RouterGroup, d module.Deps) {
 	read.GET("/runs/:rid/cases/:cid/evidence", m.caseEvidence)
 	read.GET("/runs/:rid/cases/:cid/official-comparison", m.getComparison)
 	write.POST("/runs/:rid/cases/:cid/official-comparison", m.startComparison)
+	read.GET("/official-key", m.officialKeyStatus)
+	write.PUT("/official-key", m.putOfficialKey)
+	write.DELETE("/official-key", m.deleteOfficialKey)
+	write.POST("/official-key/test", m.testOfficialProfile)
+	read.GET("/runs/:rid/glm-batch", m.readGLMBatch)
+	write.POST("/runs/:rid/glm-batch", m.createGLMBatch)
+	write.POST("/runs/:rid/glm-batch/:bid/:action", m.controlGLMBatch)
 	read.GET("/runs/:rid/attempts", m.caseAttempts)
 	read.GET("/runs/:rid/export/custom", m.exportCustom)
 	read.GET("/runs/:rid/export", m.export)
@@ -99,6 +115,9 @@ func (m *Module) Promote() error {
 	if !m.standby {
 		return nil
 	}
+	if err := m.recoverGLMBatches(); err != nil {
+		return err
+	}
 	if err := m.runner.Promote(); err != nil {
 		return err
 	}
@@ -109,6 +128,10 @@ func (m *Module) Promote() error {
 	}
 	m.standby = false
 	return nil
+}
+
+func (m *Module) recoverGLMBatches() error {
+	return m.db.Model(&glmBatch{}).Where("state IN ?", []string{"running", "pausing"}).Update("state", "interrupted").Error
 }
 
 // slotPromoted 查询本槽位是否已晋升过（用于容器重启后保持现役）。
@@ -281,6 +304,11 @@ func (m *Module) media(c *gin.Context) {
 	var run Run
 	if err := m.db.Where("media_token = ?", c.Param("token")).First(&run).Error; err != nil {
 		c.AbortWithStatusJSON(404, gin.H{"error": "媒体不存在"})
+		return
+	}
+	if data, contentType, ok := glm54.Media(c.Param("name")); ok {
+		c.Header("Cache-Control", "private, no-store")
+		c.Data(200, contentType, data)
 		return
 	}
 	var data []byte
@@ -471,7 +499,13 @@ func normalizeBaseURL(raw string) string {
 		return raw
 	}
 	path := strings.TrimSuffix(u.Path, "/")
-	if !strings.HasSuffix(strings.ToLower(path), "/v1") {
+	// Accept either an API base or the complete Chat endpoint. GLM's native
+	// /api[/coding]/paas/v4 base must not acquire a spurious /v1 suffix.
+	if strings.HasSuffix(strings.ToLower(path), "/chat/completions") {
+		path = path[:len(path)-len("/chat/completions")]
+	}
+	lower := strings.ToLower(path)
+	if !strings.HasSuffix(lower, "/v1") && !strings.HasSuffix(lower, "/v4") && !strings.HasSuffix(lower, "/openai") {
 		path += "/v1"
 	}
 	u.Path = path

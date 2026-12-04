@@ -39,18 +39,20 @@ type comparisonSample struct {
 }
 
 type officialComparison struct {
-	ID          uint             `json:"id"`
-	RunID       string           `gorm:"index:idx_llmadmit_compare" json:"run_id"`
-	CaseID      string           `gorm:"index:idx_llmadmit_compare" json:"case_id"`
-	Model       string           `json:"model"`
-	RequestSHA  string           `json:"request_sha256"`
-	MaxTokens   int              `json:"max_tokens"`
-	Protocol    string           `json:"protocol,omitempty"`
-	StartedAt   time.Time        `json:"started_at"`
-	Status      string           `json:"status"`
-	Supplier    comparisonSample `gorm:"serializer:json" json:"supplier"`
-	Official    comparisonSample `gorm:"serializer:json" json:"official"`
-	Differences []string         `gorm:"serializer:json" json:"differences"`
+	ID          uint                   `json:"id"`
+	BatchID     uint                   `gorm:"index" json:"batch_id,omitempty"`
+	RunID       string                 `gorm:"index:idx_llmadmit_compare" json:"run_id"`
+	CaseID      string                 `gorm:"index:idx_llmadmit_compare" json:"case_id"`
+	Model       string                 `json:"model"`
+	RequestSHA  string                 `json:"request_sha256"`
+	MaxTokens   int                    `json:"max_tokens"`
+	Protocol    string                 `json:"protocol,omitempty"`
+	StartedAt   time.Time              `json:"started_at"`
+	Status      string                 `json:"status"`
+	Supplier    comparisonSample       `gorm:"serializer:json" json:"supplier"`
+	Official    comparisonSample       `gorm:"serializer:json" json:"official"`
+	Differences []string               `gorm:"serializer:json" json:"differences"`
+	GLM         *glmComparisonEvidence `gorm:"serializer:json" json:"glm,omitempty"`
 }
 
 func (officialComparison) TableName() string { return "tool_llmadmit_official_comparisons" }
@@ -64,6 +66,7 @@ type comparisonPlan struct {
 	OfficialModel string              `json:"official_model,omitempty"`
 	Requests      []comparisonRequest `json:"requests,omitempty"`
 	Latest        *officialComparison `json:"latest,omitempty"`
+	WholeCase     bool                `json:"whole_case,omitempty"`
 }
 
 func planComparison(run Run, row CaseResult, configured bool) comparisonPlan {
@@ -116,14 +119,20 @@ func (m *Module) comparisonTarget(c *gin.Context) (Run, CaseResult, bool) {
 }
 
 func (m *Module) getComparison(c *gin.Context) {
-	if !m.requireAdminUser(c) {
-		return
-	}
 	run, item, ok := m.comparisonTarget(c)
 	if !ok {
 		return
 	}
-	p := planComparison(run, item, m.officialKey != "")
+	if run.Suite == "glm-5.4-v1" {
+		m.getGLMComparison(c, run, item)
+		return
+	}
+	officialKey, keyErr := m.effectiveOfficialKey(c)
+	if keyErr != nil {
+		module.Fail(c, service.Problem(503, "无法读取个人官方 Key，请更换或删除后重试"))
+		return
+	}
+	p := planComparison(run, item, officialKey != "")
 	var last officialComparison
 	err := m.db.Where("run_id = ? AND case_id = ?", run.ID, item.CaseID).Order("id DESC").First(&last).Error
 	if err == nil {
@@ -136,9 +145,6 @@ func (m *Module) getComparison(c *gin.Context) {
 }
 
 func (m *Module) startComparison(c *gin.Context) {
-	if !m.requireAdminUser(c) {
-		return
-	}
 	run, item, ok := m.comparisonTarget(c)
 	if !ok {
 		return
@@ -151,8 +157,21 @@ func (m *Module) startComparison(c *gin.Context) {
 		module.Fail(c, service.Problem(400, "请确认本次请求范围"))
 		return
 	}
-	plan := planComparison(run, item, m.officialKey != "")
-	if !plan.Eligible || !plan.Configured {
+	if run.Suite == "glm-5.4-v1" {
+		m.startGLMComparison(c, run, item)
+		return
+	}
+	officialKey, keyErr := m.effectiveOfficialKey(c)
+	if keyErr != nil {
+		module.Fail(c, service.Problem(503, "无法读取个人官方 Key，请更换或删除后重试"))
+		return
+	}
+	plan := planComparison(run, item, officialKey != "")
+	if !plan.Configured {
+		module.Fail(c, service.Problem(409, "服务端尚未配置 Kimi 官方 Key，请联系维护人员"))
+		return
+	}
+	if !plan.Eligible {
 		module.Fail(c, service.Problem(409, plan.Reason))
 		return
 	}
@@ -160,7 +179,8 @@ func (m *Module) startComparison(c *gin.Context) {
 		module.Fail(c, service.Problem(400, "供应商 Key 长度不能超过 256"))
 		return
 	}
-	if run.APIKey == "" || run.APIKey == m.officialKey || strings.Contains(run.BaseURL, m.officialKey) {
+	if run.APIKey == "" || run.APIKey == officialKey || run.APIKey == m.officialKey ||
+		strings.Contains(run.BaseURL, officialKey) || bytesContainKey([]byte(run.BaseURL), m.officialKey) {
 		module.Fail(c, service.Problem(400, "原任务没有可用的独立供应商 Key，请先用供应商 Key 创建测试任务"))
 		return
 	}
@@ -175,7 +195,7 @@ func (m *Module) startComparison(c *gin.Context) {
 		module.Fail(c, service.Problem(409, "请选择仍可重放的原始请求"))
 		return
 	}
-	if bytesContainKey(request.payload, m.officialKey) || bytesContainKey(request.payload, run.APIKey) {
+	if bytesContainKey(request.payload, officialKey) || bytesContainKey(request.payload, m.officialKey) || bytesContainKey(request.payload, run.APIKey) {
 		module.Fail(c, service.Problem(400, "原始请求体含凭据，无法重放"))
 		return
 	}
@@ -190,7 +210,7 @@ func (m *Module) startComparison(c *gin.Context) {
 		return
 	}
 	defer func() { m.runner.releaseSlot(); m.runner.dispatch() }()
-	result := executeComparison(c.Request.Context(), run, item.CaseID, request, m.officialKey, kimiOfficialBase)
+	result := executeComparison(c.Request.Context(), run, item.CaseID, request, officialKey, kimiOfficialBase)
 	if err := m.db.Create(&result).Error; err != nil {
 		module.Fail(c, service.DBError(err))
 		return
@@ -201,6 +221,9 @@ func (m *Module) startComparison(c *gin.Context) {
 func (r *Runner) tryComparisonSlot() bool {
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
+	if r.standby.Load() {
+		return false
+	}
 	var queued int64
 	return r.db.Model(&Run{}).Where("status = ?", runQueued).Count(&queued).Error == nil && queued == 0 && r.tryAcquire()
 }

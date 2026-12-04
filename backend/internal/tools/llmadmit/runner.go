@@ -662,7 +662,7 @@ func (r *Runner) runAll(ctx context.Context, run Run, cases []suite.Case, target
 			r.persist(run.ID, &row, suite.Outcome{Status: suite.StatusExempt, Summary: "手动跳过"})
 			continue
 		}
-		if out := r.execute(ctx, run, c, target, declared, &row); c.Level == suite.LevelGate && out.Status == suite.StatusFailed {
+		if out := r.execute(ctx, run, c, target, declared, &row); c.Level == suite.LevelGate && out.Status == suite.StatusFailed && !c.ContinueAfterFailure {
 			return progressInvalid
 		}
 	}

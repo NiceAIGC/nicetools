@@ -265,6 +265,13 @@ func NewNoRedirectClient() *Client {
 	return c
 }
 
+// NewBoundClient applies an endpoint-specific dial policy with redirects disabled.
+func NewBoundClient(dial func(context.Context, string, string) (net.Conn, error)) *Client {
+	c := NewNoRedirectClient()
+	c.http.Transport.(*http.Transport).DialContext = dial
+	return c
+}
+
 func NewClient() *Client {
 	return &Client{http: &http.Client{
 		Transport: &http.Transport{

@@ -113,7 +113,7 @@ func (a cacheAudit) summary() string {
 func auditCache(c *suite.CaseCtx, caseID string, pro bool) suite.Outcome {
 	prefix, _, calibration, err := fillPromptEvidence(c, 2048)
 	if err != nil {
-		return pendingAudit("缓存前缀校准失败，未取得可用输入计量", calibration...)
+		return pendingAudit("缓存前缀校准失败："+err.Error(), calibration...)
 	}
 	ttl := "1h"
 	if caseID == "M-39" {
@@ -192,8 +192,16 @@ func auditCache(c *suite.CaseCtx, caseID string, pro bool) suite.Outcome {
 		return finish(pendingAudit("缺少可比的缓存响应；"+details, evidence...))
 	}
 	if caseID == "M-39" {
-		if (number(samples[0].Write) == 0 && number(samples[0].Write5m) == 0) || number(samples[1].Read) == 0 {
-			return finish(pendingAudit("未同时观测到正写入与命中；"+details, evidence...))
+		warm, replay := samples[0], samples[1]
+		wrote := number(warm.Write) > 0 || number(warm.Write5m) > 0
+		if wrote && replay.Read != nil && *replay.Read == 0 {
+			return finish(protocolFailure("已确认首写，立即重发的缓存命中计量明确为 0；"+details, evidence...))
+		}
+		if !wrote {
+			return finish(pendingAudit("首次请求缺少正写入证据，无法确认缓存已经建立；"+details, evidence...))
+		}
+		if replay.Read == nil {
+			return finish(pendingAudit("已确认首写，但重发响应未返回缓存读取字段；"+details, evidence...))
 		}
 		return finish(pass("已观测到写入与命中；"+details, nil, evidence...))
 	}

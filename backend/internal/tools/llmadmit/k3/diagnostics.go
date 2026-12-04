@@ -83,7 +83,9 @@ func diagnosticSuite(s suite.Suite, id, name string, pro bool) suite.Suite {
 				case "M-23":
 					c.Doc.Expect = "旧数组请求的接受或拒绝只作留档，不能据 HTTP 状态确认工具子集约束生效。"
 				case "M-25":
-					c.Doc.Expect = "匹配 ID 的工具错误回传后返回完整最终正文；旧合成历史缺少推理导致无法归因的响应待核实。"
+					c.Run = func(ctx *suite.CaseCtx) suite.Outcome { return applyCustomerRating(proToolErrorRecovery(ctx), "M-25") }
+					c.Doc.Method = "取得真实工具调用，回传完整助手消息及与调用 ID 匹配的工具错误。"
+					c.Doc.Expect = "匹配 ID 的工具错误回传后返回完整最终正文；上游限流、失败或截断需另行核实。"
 				case "M-27":
 					c.Doc.Expect = "区分未声明函数被拒、思考模式限制指定工具及实际发起未声明调用；只收到思考模式限制时，函数名校验待核实。"
 				case "M-43":

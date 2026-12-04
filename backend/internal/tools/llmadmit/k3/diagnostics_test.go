@@ -2,6 +2,7 @@ package k3
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -253,6 +254,8 @@ func TestDiagnosticStandardsKeepSameCaseIDs(t *testing.T) {
 func TestDiagnosticCacheSamePrefixSequence(t *testing.T) {
 	for _, tc := range []struct{ name, warm, replay, status string }{
 		{"written and hit", `"cache_write_tokens":80`, `"cached_tokens":80`, suite.StatusPassed},
+		{"written and explicitly missed", `"cache_write_tokens":80`, `"cached_tokens":0`, suite.StatusFailed},
+		{"written but read field absent", `"cache_write_tokens":80`, "", suite.StatusSkipped},
 		{"missing or zero", `"cache_write_tokens":0`, `"cached_tokens":0`, suite.StatusSkipped},
 		{"contradictory", `"cache_write_tokens":101`, `"cached_tokens":80`, suite.StatusSkipped},
 	} {
@@ -288,6 +291,69 @@ func TestDiagnosticCacheSamePrefixSequence(t *testing.T) {
 			out := auditCache(c, "M-39", true)
 			if out.Status != tc.status || calls.Load() != 4 || len(out.Evidence) != 2 {
 				t.Fatalf("status=%s calls=%d summary=%s", out.Status, calls.Load(), out.Summary)
+			}
+		})
+	}
+}
+
+func TestCacheScenariosKeepActualWireEvidence(t *testing.T) {
+	for _, tc := range []struct{ field, status string }{
+		{`"cached_tokens":80`, suite.StatusPassed},
+		{`"cached_tokens":0`, suite.StatusFailed},
+		{"", suite.StatusSkipped},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			var calls atomic.Int32
+			c := diagnosticContext(t, func(w http.ResponseWriter, r *http.Request) {
+				input := 100
+				switch calls.Add(1) {
+				case 1:
+					input = 10
+				case 2:
+					input = 510
+				}
+				fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":1,"total_tokens":%d,"prompt_tokens_details":{%s}}}`, input, input+1, tc.field)
+			})
+			out := mB4CacheScenarios(c)
+			if out.Status != tc.status || calls.Load() != 14 || len(out.Evidence) != 12 {
+				t.Fatalf("status=%s calls=%d evidence=%d summary=%s", out.Status, calls.Load(), len(out.Evidence), out.Summary)
+			}
+			for _, item := range out.Evidence {
+				if fmt.Sprintf("%x", sha256.Sum256([]byte(item.Request))) != item.Result.RequestSHA {
+					t.Errorf("%s evidence does not match the HTTP body", item.Label)
+				}
+			}
+		})
+	}
+}
+
+func TestProToolErrorRecoveryReplaysAssistantMessage(t *testing.T) {
+	for _, tc := range []struct{ content, finish, status string }{
+		{"天气服务暂时不可用", "stop", suite.StatusPassed},
+		{"", "stop", suite.StatusFailed},
+		{"", "length", suite.StatusSkipped},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			var calls atomic.Int32
+			c := diagnosticContext(t, func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					fmt.Fprint(w, `{"object":"chat.completion","choices":[{"message":{"role":"assistant","content":null,"reasoning_content":"回传此推理","tool_calls":[{"id":"call_from_provider","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"北京\"}"}}]},"finish_reason":"tool_calls"}]}`)
+					return
+				}
+				var body struct {
+					Messages []map[string]any `json:"messages"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Messages) != 3 ||
+					body.Messages[1]["reasoning_content"] != "回传此推理" ||
+					body.Messages[2]["tool_call_id"] != "call_from_provider" ||
+					body.Messages[2]["content"] != "ERROR: 服务暂时不可用" {
+					t.Error("second request lost the real assistant message or matching tool error")
+				}
+				fmt.Fprintf(w, `{"object":"chat.completion","choices":[{"message":{"role":"assistant","content":%q},"finish_reason":%q}]}`, tc.content, tc.finish)
+			})
+			out := applyCustomerRating(proToolErrorRecovery(c), "M-25")
+			if out.Status != tc.status || len(out.Evidence) != 2 {
+				t.Fatalf("status=%s evidence=%d summary=%s", out.Status, len(out.Evidence), out.Summary)
 			}
 		})
 	}

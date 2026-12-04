@@ -105,8 +105,8 @@ export const categoryLabel: Record<CaseCategory, string> = {
   gate: "闸门",
   format: "格式",
 };
-const videoCaseIDs = new Set(["M-30", "M-30B", "M-31", "M-B2"]);
-const imageCaseIDs = new Set(["F-10", "M-28", "M-29"]);
+const videoCaseIDs = new Set(["M-30", "M-30B", "M-31", "M-B2", "GLM-V-VIDEO", "GLM-V-ORDER"]);
+const imageCaseIDs = new Set(["F-10", "M-28", "M-29", "GLM-I-URL", "GLM-I-BASE64", "GLM-I-MULTI"]);
 
 export function caseCategory(cs: SuiteCase): CaseCategory {
   if (cs.capability === "video" || videoCaseIDs.has(cs.id)) return "video";
