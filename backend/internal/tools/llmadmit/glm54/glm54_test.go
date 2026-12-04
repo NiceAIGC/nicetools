@@ -36,8 +36,8 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 	if s.ID != "glm-5.4-v1" || s.Name != "智谱 GLM-5.4" || s.DefaultModel != "glm-5.4" {
 		t.Fatalf("identity: %+v", s)
 	}
-	if len(s.Cases) != 90 {
-		t.Fatalf("expected 90 cases, got %d", len(s.Cases))
+	if len(s.Cases) != 78 {
+		t.Fatalf("expected 78 cases, got %d", len(s.Cases))
 	}
 	ids := map[string]bool{}
 	defaultCases := map[string]bool{}
@@ -57,9 +57,8 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 	for _, id := range []string{
 		"G54-CHAT", "G54-SSE", "G54-JSON", "G54-THINK-HIGH", "G54-TOOLS", "G54-TOOL-STREAM", "G54-AGENT",
 		"GLM-I-BASE64", "GLM-V-ORDER", "G54-CACHE", "G54-STABILITY",
-		"G54-STUDIO-MESSAGES-MISSING", "G54-STUDIO-MESSAGES-OBJECT", "G54-STUDIO-STREAM-TYPE",
-		"G54-STUDIO-FORMAT-MISSING_TYPE", "G54-STUDIO-TOOLS-MISSING_FUNCTION", "G54-STUDIO-TOOL_CHOICE-NAMED",
-		"G54-STUDIO-MAX_TOKENS-ONE", "G54-STUDIO-TOP_P-INVALID_0", "G54-STUDIO-THINKING-CLEAR_TYPE",
+		"G54-STUDIO-MESSAGES-MISSING", "G54-STUDIO-MESSAGES-OBJECT",
+		"G54-STUDIO-TOOLS-MISSING_FUNCTION", "G54-STUDIO-MAX_TOKENS-ONE",
 	} {
 		if !defaultCases[id] {
 			t.Errorf("%s must be selected by default", id)
@@ -68,6 +67,7 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 	for _, id := range []string{
 		"G54-CONTEXT-1M", "G54-LONG-OUTPUT", "G54-LOAD", "G54-STUDIO-MAX_TOKENS-OVER",
 		"G54-STUDIO-REQUEST_ID-LENGTH_64", "G54-STUDIO-MESSAGES-EMPTY",
+		"G54-STUDIO-THINKING-CLEAR_TYPE", "G54-STUDIO-TOOL_CHOICE-NAMED",
 	} {
 		if !ids[id] || defaultCases[id] {
 			t.Errorf("%s must be available for manual selection only", id)

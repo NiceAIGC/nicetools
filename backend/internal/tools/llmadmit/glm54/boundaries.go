@@ -40,14 +40,16 @@ func studioBoundaries() []studioBoundary {
 func boundaryCases() []suite.Case {
 	var cases []suite.Case
 	for _, item := range studioBoundaries() {
-		expect := "HTTP 400，结构化业务错误消息和 1210/1213/1214 参数类错误码。限流、鉴权、非 JSON 错误或接受无效输入均失败。"
+		expect := "HTTP 400，结构化业务错误消息和 原生或兼容网关的参数类错误码。限流、鉴权、非 JSON 错误或接受无效输入均失败。"
 		switch item.Rule {
 		case "text":
 			expect = "HTTP 200、stop、正文非空、usage 计量自洽。"
 		case "length":
 			expect = "HTTP 200、length 终态、输出计量恰为 1 Token。"
 		case "request_id":
-			expect = "HTTP 200、完整正文及有效 usage，并返回同一个 request_id。"
+			expect = "HTTP 200、完整正文及有效 usage；request_id 回显只作观察，不要求与请求一致。"
+		case "accept":
+			expect = "HTTP 200 且无传输错误。官方实测接受该取值，本项只观察渠道是否同样接受。"
 		}
 		test := probe(item.id(), "边界 · "+item.Source, suite.GroupFormat, "验证 "+item.Field+" 的 GLM Chat Completions 契约",
 			"POST /chat/completions，复现 LLM Test Studio GLM53-"+item.Source+"；实际请求体见证据。",
@@ -61,9 +63,8 @@ func boundaryCases() []suite.Case {
 func defaultStudioBoundary(source string) bool {
 	switch source {
 	case "messages-missing", "messages-object", // 序列化漏字段或把数组变成对象
-		"stream-type", "format-missing_type", // SSE 开关和 JSON 格式对象
-		"tools-missing_function", "tool_choice-named", // 转发不完整工具或误用命名选择
-		"max_tokens-one", "top_p-invalid_0", "thinking-clear_type":
+		"tools-missing_function", // 转发不完整工具
+		"max_tokens-one":
 		return true
 	default:
 		return false
@@ -112,13 +113,27 @@ func (b studioBoundary) run(c *suite.CaseCtx) suite.Outcome {
 		if err := valid(r, "stop"); err != nil {
 			return fail(err.Error(), e)
 		}
+		if strings.TrimSpace(r.Content) == "" {
+			return fail("正文为空", e)
+		}
 		var envelope struct {
 			RequestID string `json:"request_id"`
 		}
-		if json.Unmarshal([]byte(r.Raw), &envelope) != nil || envelope.RequestID != body["request_id"] || strings.TrimSpace(r.Content) == "" {
-			return fail("正文缺失或响应 request_id 与实际请求不一致", e)
+		_ = json.Unmarshal([]byte(r.Raw), &envelope)
+		want, _ := body["request_id"].(string)
+		echoed := envelope.RequestID == want
+		summary := "接受 request_id 边界长度；响应回显一致"
+		if !echoed {
+			summary = "接受 request_id 边界长度；响应未回显同一 request_id（观察）"
 		}
-		return pass("响应 request_id 与实际请求一致", e)
+		o := pass(summary, e)
+		o.Metrics = map[string]any{"request_id_echoed": echoed}
+		return o
+	case "accept":
+		if r.HTTPStatus != http.StatusOK || r.ErrKind != "" {
+			return fail(fmt.Sprintf("官方实测接受该边界值；渠道返回 HTTP %d %s", r.HTTPStatus, r.ErrKind), e)
+		}
+		return pass("边界值被接受；官方实测接受，本项只观察兼容性", e)
 	default:
 		var envelope struct {
 			Error struct {
@@ -128,10 +143,86 @@ func (b studioBoundary) run(c *suite.CaseCtx) suite.Outcome {
 		}
 		err := json.Unmarshal([]byte(r.Raw), &envelope)
 		code := strings.Trim(string(envelope.Error.Code), "\"")
-		if err == nil && r.HTTPStatus == http.StatusBadRequest && strings.TrimSpace(envelope.Error.Message) != "" &&
-			(code == "1210" || code == "1213" || code == "1214") {
+		if err == nil && (r.HTTPStatus == http.StatusBadRequest || r.HTTPStatus == http.StatusUnprocessableEntity) &&
+			strings.TrimSpace(envelope.Error.Message) != "" && boundaryParameterRejection(b.Field, code, envelope.Error.Message) {
 			return pass("结构化参数错误 "+code, e)
 		}
 		return fail(fmt.Sprintf("%s 未得到预期的结构化参数拒绝（HTTP %d，业务码 %q）", b.Field, r.HTTPStatus, code), e)
 	}
+}
+
+// boundaryParameterRejection accepts structured 4xx parameter errors without
+// binding the suite to one gateway's code vocabulary. GLM's native 1210/1213/
+// 1214 are always parameter errors; compatibility gateways use codes such as
+// MissingParameter, InvalidParameter, invalid_request, VALIDATION_ERROR,
+// INVALID_REQUEST_FORMAT or a literal "400", which need a message that still
+// points at a malformed parameter. Unrelated 4xx errors must not pass.
+func boundaryParameterRejection(field, code, message string) bool {
+	code = strings.TrimSpace(code)
+	lower := strings.ToLower(strings.TrimSpace(message))
+	if lower == "" {
+		return false
+	}
+	for _, unrelated := range []string{
+		"unknown model", "invalid model", "model not found", "model does not exist",
+		"unsupported model", "rate limit", "too many requests", "unauthorized",
+		"authentication", "invalid api key", "invalid token", "token expired",
+		"server error", "internal server", "upstream", "timeout", "deadline exceeded",
+	} {
+		if strings.Contains(lower, unrelated) {
+			return false
+		}
+	}
+	switch code {
+	case "1210", "1213", "1214":
+		return true
+	}
+	switch strings.ToLower(code) {
+	case "missingparameter", "invalidparameter", "invalid_request",
+		"validation_error", "invalid_request_format", "parameter_error",
+		"bad_request", "400":
+	default:
+		return false
+	}
+	if mentionsBoundaryField(field, lower) || isBoundaryParseError(lower) {
+		return true
+	}
+	for _, fragment := range []string{
+		"parameter", "参数", "非法", "invalid", "mismatch", "illegal",
+		"must be", "cannot be empty", "不能为空", "is required", "missing",
+		"unknown variant", "cannot construct", "json parse", "deserialize",
+		"not supported", "unsupported", "greater than", "at least",
+	} {
+		if strings.Contains(lower, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionsBoundaryField(field, message string) bool {
+	field = strings.ToLower(strings.TrimSpace(field))
+	if field == "" {
+		return false
+	}
+	if strings.Contains(message, field) {
+		return true
+	}
+	parts := strings.FieldsFunc(field, func(r rune) bool {
+		return r == '.' || r == '_' || r == '[' || r == ']'
+	})
+	for _, part := range parts {
+		if len(part) > 2 && strings.Contains(message, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBoundaryParseError recognizes parser failures produced before a gateway's
+// semantic validation (Go encoding/json, Java/Jackson deserialization, etc.).
+func isBoundaryParseError(message string) bool {
+	message = strings.ToLower(strings.TrimSpace(message))
+	return strings.HasPrefix(message, "json: cannot unmarshal ") ||
+		(strings.HasPrefix(message, "field ") && strings.HasSuffix(message, " is required"))
 }

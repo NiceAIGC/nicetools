@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"nicetools/backend/internal/tools/llmadmit/suite"
 )
@@ -24,6 +26,10 @@ func wireReply(w http.ResponseWriter, content, reasoning, finish string, calls [
 	w.Header().Set("Content-Type", "text/event-stream")
 	frame := func(v any) { b, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", b) }
 	frame(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": content, "reasoning_content": reasoning}}}})
+	if prompt >= 4000 {
+		w.(http.Flusher).Flush()
+		time.Sleep(2 * time.Millisecond)
+	}
 	for index, call := range calls {
 		f := call["function"].(map[string]any)
 		args := f["arguments"].(string)
@@ -77,6 +83,11 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 				content, reason, finish := "GLM54_OK", " reasoning\nverbatim \t", "stop"
 				var calls []map[string]any
 				prompt, cached := 100, 0
+				if size, ok := strings.CutPrefix(test.ID, "GLM-B-"); ok {
+					k, _ := strconv.Atoi(strings.TrimSuffix(size, "K"))
+					prompt = k * 1000
+					time.Sleep(2 * time.Millisecond)
+				}
 				switch test.ID {
 				case "G54-JSON":
 					content = `{"sum":42,"label":"glm54"}`
@@ -90,13 +101,13 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 					fmt.Fprint(w, `{"error":{"code":1210,"message":"thinking disabled is unsupported"}}`)
 					return
 				case "G54-REPLAY":
-					content = "42"
+					content = "323"
 					if len(msgs) > 1 {
 						a := msgs[1].(map[string]any)
 						if a["reasoning_content"] != reason {
 							t.Error("reasoning modified")
 						}
-						content = "84"
+						content = "646"
 					}
 				case "G54-CODE-FIX":
 					content = `{"ops":["sort_asc","sum"]}`
@@ -239,6 +250,10 @@ func TestStudioBoundaryRejectsUnrelatedErrors(t *testing.T) {
 		{500, `{"error":{"code":1210,"message":"server error"}}`},
 		{400, `{"error":{"code":1301,"message":"unrelated error"}}`},
 		{400, "<html>Bad request</html>"},
+		{400, `{"error":{"code":"InvalidParameter","message":"unknown model"}}`},
+		{400, `{"error":{"code":"invalid_request","message":"unknown model"}}`},
+		{400, `{"error":{"code":"VALIDATION_ERROR","message":"unknown model"}}`},
+		{400, `{"error":{"code":"INVALID_REQUEST_FORMAT","message":"unknown model"}}`},
 		{200, `{"choices":[{"message":{"content":"accepted invalid input"},"finish_reason":"stop"}]}`},
 	} {
 		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -313,6 +328,92 @@ func TestNegativeEvidenceNotPassed(t *testing.T) {
 					t.Fatal("length tool was executed/replayed")
 				}
 			})
+		})
+	}
+}
+
+func TestBoundaryProductionRejectionReplay(t *testing.T) {
+	for _, sample := range []struct{ source, body string }{
+		{"thinking-type", `{"error":{"code":"MissingParameter","message":"missing thinking.type parameter"}}`},
+		{"max_tokens-zero", `{"error":{"code":"InvalidParameter","message":"max_completion_tokens must be greater than 0"}}`},
+		{"messages-empty", `{"error":{"code":"invalid_request","message":"field messages is required"}}`},
+		{"messages-object", `{"error":{"code":"invalid_request","message":"json: cannot unmarshal object into Go struct field messages"}}`},
+		{"thinking-type", `{"error":{"code":"VALIDATION_ERROR","message":"***.type must be enabled, adaptive, or disabled"}}`},
+		{"message-user-content_type", `{"error":{"code":"INVALID_REQUEST_FORMAT","message":"Invalid request: messages[0]: data did not match any variant"}}`},
+		{"stop-type", `{"error":{"code":"400","message":"JSON parse error: Cannot construct instance of java.util.ArrayList"}}`},
+	} {
+		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(400)
+			fmt.Fprint(w, sample.body)
+		}, func(c *suite.CaseCtx) {
+			for _, item := range studioBoundaries() {
+				if item.Source == sample.source {
+					if got := item.run(c); got.Status != suite.StatusPassed {
+						t.Fatalf("structured parameter rejection: %s", got.Summary)
+					}
+					return
+				}
+			}
+			t.Fatal("production replay fixture missing")
+		})
+	}
+}
+
+func TestBoundaryAcceptRequiresHTTP200(t *testing.T) {
+	var item *studioBoundary
+	for _, candidate := range studioBoundaries() {
+		if candidate.Source == "tool_choice-none" {
+			c := candidate
+			item = &c
+			break
+		}
+	}
+	if item == nil || item.Rule != "accept" {
+		t.Fatalf("accept fixture missing: %+v", item)
+	}
+	withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(400)
+		fmt.Fprint(w, `{"error":{"code":"INVALID_REQUEST_FORMAT","message":"top_p must be in (0, 1]"}}`)
+	}, func(c *suite.CaseCtx) {
+		if got := item.run(c); got.Status != suite.StatusFailed {
+			t.Fatalf("accepting a rejected official value must fail: %+v", got)
+		}
+	})
+}
+
+func TestBoundaryRequestIDWithoutEchoIsObservation(t *testing.T) {
+	var item *studioBoundary
+	for _, candidate := range studioBoundaries() {
+		if candidate.Source == "request_id-length_6" {
+			c := candidate
+			item = &c
+			break
+		}
+	}
+	if item == nil {
+		t.Fatal("request_id fixture missing")
+	}
+	withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		wireReply(w, "GLM_OK", "", "stop", nil, 20, 0, false)
+	}, func(c *suite.CaseCtx) {
+		got := item.run(c)
+		if got.Status != suite.StatusPassed {
+			t.Fatalf("length acceptance without echo should pass: %+v", got)
+		}
+		if got.Metrics["request_id_echoed"] != false {
+			t.Fatalf("echo metric missing: %+v", got.Metrics)
+		}
+	})
+}
+
+func TestCodingTupleResult(t *testing.T) {
+	for _, index := range []int{2, 3} {
+		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			wireReply(w, fmt.Sprintf(`{"algorithm":"lower_bound","invariant":"first_ge","results":[[[],3,0],[[1,2,4,4],4,%d],[[1,2,4,4],5,4],[[1,2,4,4],0,0]]}`, index), "", "stop", nil, 20, 0, false)
+		}, func(c *suite.CaseCtx) {
+			if got := coding(c); (got.Status == suite.StatusPassed) != (index == 2) {
+				t.Fatalf("index %d: %s", index, got.Summary)
+			}
 		})
 	}
 }
