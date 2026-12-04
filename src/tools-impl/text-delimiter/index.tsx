@@ -13,7 +13,9 @@ import {
   Code,
   Input,
   Kbd,
+  Switch,
   Textarea,
+  Tooltip,
 } from "@heroui/react";
 import { copyText } from "../../utils/copyText";
 import {
@@ -91,12 +93,19 @@ export default function TextDelimiter() {
   const [inputDelimiter, setInputDelimiter] = useState("----");
   const [outputDelimiter, setOutputDelimiter] = useState(",");
   const [indexOrder, setIndexOrder] = useState("0");
+  const [skipEmpty, setSkipEmpty] = useState(true);
 
   const parsedIndexes = useMemo(() => parseIndexOrder(indexOrder), [indexOrder]);
   const columnStats = useMemo(
-    () => (source.trim() ? processDelimitedText(source, inputDelimiter, "", []) : null),
-    [source, inputDelimiter],
+    () => (source.trim() ? processDelimitedText(source, inputDelimiter, "", [], skipEmpty) : null),
+    [source, inputDelimiter, skipEmpty],
   );
+  /** 首个非空行按原始分隔符拆分后的各列内容，用于列号按钮悬停预览。 */
+  const firstLineCells = useMemo(() => {
+    const first = source.split(/\r\n?|\n/).find((line) => line.trim() !== "");
+    if (!first) return null;
+    return inputDelimiter === "" ? Array.from(first) : first.split(inputDelimiter);
+  }, [source, inputDelimiter]);
   const result = useMemo(() => {
     if (!source.trim() || parsedIndexes.error) return null;
     return processDelimitedText(
@@ -104,8 +113,9 @@ export default function TextDelimiter() {
       inputDelimiter,
       outputDelimiter,
       parsedIndexes.indexes,
+      skipEmpty,
     );
-  }, [source, inputDelimiter, outputDelimiter, parsedIndexes]);
+  }, [source, inputDelimiter, outputDelimiter, parsedIndexes, skipEmpty]);
 
   const status = useMemo(() => {
     if (parsedIndexes.error) return { text: parsedIndexes.error, error: true };
@@ -125,11 +135,12 @@ export default function TextDelimiter() {
     )}”连接`;
   }, [parsedIndexes, indexOrder, inputDelimiter, outputDelimiter]);
 
-  /** 点击列号按钮：按点击顺序追加到索引序列。 */
+  /** 点击列号按钮：按点击顺序追加到索引序列；先按当前解析结果归一，避免与简写“021”或残留分隔符混串。 */
   function appendIndex(index: number) {
     setIndexOrder((prev) => {
-      const trimmed = prev.trim();
-      return trimmed ? `${trimmed},${index}` : String(index);
+      const parsed = parseIndexOrder(prev);
+      const base = parsed.error ? [] : parsed.indexes;
+      return [...base, index].join(",");
     });
   }
 
@@ -139,6 +150,18 @@ export default function TextDelimiter() {
     const next = [...parsedIndexes.indexes];
     next.splice(position, 1);
     setIndexOrder(next.join(","));
+  }
+
+  /** 列号按钮悬停文案：预览首行对应列内容，超长截断。 */
+  function columnTooltip(index: number): string {
+    const cell = firstLineCells?.[index];
+    if (cell === undefined) return `第 ${index} 列`;
+    const shown = cell
+      ? cell.length > 24
+        ? `${cell.slice(0, 24)}…`
+        : cell
+      : "（空）";
+    return `首行第 ${index} 列：${shown}`;
   }
 
   async function copyResult() {
@@ -155,6 +178,7 @@ export default function TextDelimiter() {
     setInputDelimiter("----");
     setOutputDelimiter(",");
     setIndexOrder("0");
+    setSkipEmpty(true);
     addToast({ title: "已清空并恢复默认设置" });
   }
 
@@ -189,29 +213,44 @@ export default function TextDelimiter() {
               classNames={{ input: "font-mono text-sm" }}
             />
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <DelimiterField label="原始分隔符" value={inputDelimiter} onChange={setInputDelimiter} />
-              <DelimiterField label="输出分隔符" value={outputDelimiter} onChange={setOutputDelimiter} />
+            <div className="flex items-center gap-2">
+              <Switch
+                size="sm"
+                isSelected={skipEmpty}
+                onValueChange={setSkipEmpty}
+              >
+                去除空行
+              </Switch>
+              <span className="text-xs text-default-400">空白行不计入行数与结果（默认开启）</span>
             </div>
 
-            <div className="flex flex-col gap-2">
-              <Input
-                label="输出索引顺序"
-                labelPlacement="outside"
-                value={indexOrder}
-                onValueChange={setIndexOrder}
-                description="支持逗号、空格、Tab、减号、中文逗号等任意混合，例如 0，2-1 或 0 2 1；也可点击下方列号按顺序添加"
-                variant="bordered"
-                startContent={<span aria-hidden>↕️</span>}
-              />
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-xs text-default-400">点击添加列：</span>
-                {Array.from(
-                  { length: columnStats && columnStats.maxColumns > 1 ? columnStats.maxColumns : 8 },
-                  (_, index) => index,
-                ).map((index) => (
-                  <Button
+             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+               <DelimiterField label="原始分隔符" value={inputDelimiter} onChange={setInputDelimiter} />
+               <DelimiterField label="输出分隔符" value={outputDelimiter} onChange={setOutputDelimiter} />
+             </div>
+
+             <div className="flex flex-col gap-2">
+               <Input
+                 label="输出索引顺序"
+                 labelPlacement="outside"
+                 value={indexOrder}
+                 onValueChange={setIndexOrder}
+                 description="支持逗号、空格、Tab、减号、中文逗号等任意混合，例如 0，2-1 或 0 2 1；也可点击下方列号按顺序添加"
+                 variant="bordered"
+                 startContent={<span aria-hidden>↕️</span>}
+               />
+               <div className="flex flex-wrap items-center gap-1.5">
+                 <span className="mr-1 text-xs text-default-400">点击添加列（悬停可预览首行内容）：</span>
+                 {Array.from(
+                   { length: columnStats && columnStats.maxColumns > 1 ? columnStats.maxColumns : 8 },
+                   (_, index) => index,
+                 ).map((index) => (
+                  <Tooltip
                     key={index}
+                    content={columnTooltip(index)}
+                    closeDelay={100}
+                  >
+                  <Button
                     size="sm"
                     radius="full"
                     variant="bordered"
@@ -219,8 +258,9 @@ export default function TextDelimiter() {
                   >
                     {index}
                   </Button>
-                ))}
-              </div>
+                  </Tooltip>
+                 ))}
+               </div>
               {!parsedIndexes.error && parsedIndexes.indexes.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="mr-1 text-xs text-default-400">当前顺序（点击序号移除）：</span>
@@ -345,13 +385,14 @@ export default function TextDelimiter() {
         >
           <div className="flex flex-col gap-4 pb-2 text-sm text-default-600">
             <Alert color="primary" variant="flat" title="实时处理">
-              修改文本、分隔符或索引顺序后结果会立即更新，无需点击按钮。快捷按钮可直接填入 <Kbd>Tab</Kbd>、空格、逗号等常用分隔符。
+              修改文本、分隔符或索引顺序后结果会立即更新，无需点击按钮。快捷按钮可直接填入 <Kbd>Tab</Kbd>、空格、逗号等常用分隔符。默认去除空行（可在“原始文本”下方关闭）；悬停“点击添加列”的列号可预览首行对应列的内容。
             </Alert>
             <Alert color="secondary" variant="flat" title="索引顺序自由输入">
-              逗号、中文逗号、顿号、空格、<Kbd>Tab</Kbd>、减号均可作为分隔，且支持任意混合（如 <Code size="sm">0，2-1</Code>、<Code size="sm">0 2 1</Code>），全角数字自动转换，连续分隔符自动忽略；也可按顺序点击“点击添加列”中的列号（如依次点 0、2、1），点当前顺序中的序号即可移除。
+              逗号、中文逗号、顿号、空格、<Kbd>Tab</Kbd>、减号均可作为分隔，且支持任意混合（如 <Code size="sm">0，2-1</Code>、<Code size="sm">0 2 1</Code>），全角数字自动转换，连续分隔符自动忽略；也可按顺序点击“点击添加列”中的列号（如依次点 0、2、1），点击会追加到当前顺序之后并自动归一格式，点当前顺序中的序号即可移除。
             </Alert>
             <pre className="overflow-x-auto rounded-medium bg-default-100 p-3 font-mono text-xs text-foreground">
               {`输入：a----b----c
+       （空行，默认自动去除）
        1----2----3
 索引顺序：1,0
 输出：b,a

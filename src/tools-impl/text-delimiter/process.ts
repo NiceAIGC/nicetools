@@ -88,8 +88,13 @@ export function processDelimitedText(
   inputDelimiter: string,
   outputDelimiter: string,
   indexes: number[],
+  skipEmptyLines = true,
 ): DelimitedTextResult {
-  const lines = source.trim().replace(/\r\n?/g, "\n").split("\n");
+  const allLines = source.trim().replace(/\r\n?/g, "\n").split("\n");
+  // 默认丢弃空白行：不计入行数、列统计与输出。
+  const lines = skipEmptyLines
+    ? allLines.filter((line) => line.trim() !== "")
+    : allLines;
   const invalidLines: number[] = [];
   let minColumns = Number.POSITIVE_INFINITY;
   let maxColumns = 0;
