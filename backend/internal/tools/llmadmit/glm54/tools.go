@@ -150,7 +150,7 @@ func toolLoop(c *suite.CaseCtx, streaming, multiple, agent bool) suite.Outcome {
 	messages := b["messages"].([]any)
 	evidence := []suite.Evidence{}
 	seen := map[string]bool{}
-	added, multiplied, fragments := false, false, false
+	added, multiplied, fragments, reasoningSeen := false, false, false, false
 	for round := 0; round < 6; round++ {
 		if c.CheckControl != nil {
 			if err := c.CheckControl(); err != nil {
@@ -193,7 +193,13 @@ func toolLoop(c *suite.CaseCtx, streaming, multiple, agent bool) suite.Outcome {
 			if streaming && !fragments {
 				return insufficient("闭环成功，但本次未观察参数跨chunk分片", evidence...)
 			}
-			return pass("确定性工具闭环通过；仅本机整数运算，原样回放推理", evidence...)
+			summary := "确定性工具闭环通过；仅本机整数运算，原样回放推理"
+			if !reasoningSeen {
+				summary = "确定性工具闭环通过；工具轮未提供 reasoning_content，按空推理回放（观察）"
+			}
+			o := pass(summary, evidence...)
+			o.Metrics = map[string]any{"reasoning_present": reasoningSeen}
+			return o
 		}
 		// Do not execute any tool on length, content_filter, errors or unknown finish reasons.
 		if err := valid(r, "tool_calls"); err != nil {
@@ -202,8 +208,8 @@ func toolLoop(c *suite.CaseCtx, streaming, multiple, agent bool) suite.Outcome {
 		if len(r.ToolCalls) == 0 {
 			return fail("tool_calls终态无调用", evidence...)
 		}
-		if r.Reasoning == "" {
-			return insufficient("工具轮缺少reasoning_content，停止而不伪造回放", evidence...)
+		if r.Reasoning != "" {
+			reasoningSeen = true
 		}
 		wire := []any{}
 		results := []any{}

@@ -157,6 +157,9 @@ func benchmarkOutcome(sc benchmarkScenario, evidence []suite.Evidence) suite.Out
 	metrics := map[string]any{"samples": attempted, "planned_samples": sc.samples, "concurrency": sc.concurrency,
 		"nominal_input_tokens": sc.tokens, "valid_input_samples": sized, "successful_samples": successful, "failed_http_counts": failures,
 		"benchmark_evidence_version": 1}
+	if limited := failures[429]; limited > 0 {
+		metrics["rate_limited_samples"] = limited
+	}
 	if attempted > 0 {
 		metrics["success_rate_percent"] = 100 * float64(successful) / float64(attempted)
 	}
@@ -179,6 +182,9 @@ func benchmarkOutcome(sc benchmarkScenario, evidence []suite.Evidence) suite.Out
 	summary := fmt.Sprintf("成功 %d/%d，输入规模符合 %d/%d；TPOT/TPS 按服务端输出 Token（可能含推理）计算", successful, attempted, sized, successful)
 	var o suite.Outcome
 	switch {
+	case failures[429] > 0:
+		o = insufficient(fmt.Sprintf("渠道限流 %d 次，无法取得完整性能样本；%s", failures[429], summary), kept...)
+		metrics["assessment"] = "inconclusive"
 	case successful < attempted:
 		o = fail(summary, kept...)
 	case attempted < sc.samples || sized < successful || len(samples["tpot"]) == 0:

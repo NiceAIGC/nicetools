@@ -101,13 +101,13 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 					fmt.Fprint(w, `{"error":{"code":1210,"message":"thinking disabled is unsupported"}}`)
 					return
 				case "G54-REPLAY":
-					content = "42"
+					content = "323"
 					if len(msgs) > 1 {
 						a := msgs[1].(map[string]any)
 						if a["reasoning_content"] != reason {
 							t.Error("reasoning modified")
 						}
-						content = "84"
+						content = "646"
 					}
 				case "G54-CODE-FIX":
 					content = `{"ops":["sort_asc","sum"]}`
@@ -252,6 +252,8 @@ func TestStudioBoundaryRejectsUnrelatedErrors(t *testing.T) {
 		{400, "<html>Bad request</html>"},
 		{400, `{"error":{"code":"InvalidParameter","message":"unknown model"}}`},
 		{400, `{"error":{"code":"invalid_request","message":"unknown model"}}`},
+		{400, `{"error":{"code":"VALIDATION_ERROR","message":"unknown model"}}`},
+		{400, `{"error":{"code":"INVALID_REQUEST_FORMAT","message":"unknown model"}}`},
 		{200, `{"choices":[{"message":{"content":"accepted invalid input"},"finish_reason":"stop"}]}`},
 	} {
 		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -336,6 +338,9 @@ func TestBoundaryProductionRejectionReplay(t *testing.T) {
 		{"max_tokens-zero", `{"error":{"code":"InvalidParameter","message":"max_completion_tokens must be greater than 0"}}`},
 		{"messages-empty", `{"error":{"code":"invalid_request","message":"field messages is required"}}`},
 		{"messages-object", `{"error":{"code":"invalid_request","message":"json: cannot unmarshal object into Go struct field messages"}}`},
+		{"thinking-type", `{"error":{"code":"VALIDATION_ERROR","message":"***.type must be enabled, adaptive, or disabled"}}`},
+		{"format-unknown", `{"error":{"code":"INVALID_REQUEST_FORMAT","message":"Invalid request: response_format.type: unknown variant xml"}}`},
+		{"stop-type", `{"error":{"code":"400","message":"JSON parse error: Cannot construct instance of java.util.ArrayList"}}`},
 	} {
 		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(400)
@@ -352,6 +357,53 @@ func TestBoundaryProductionRejectionReplay(t *testing.T) {
 			t.Fatal("production replay fixture missing")
 		})
 	}
+}
+
+func TestBoundaryAcceptRequiresHTTP200(t *testing.T) {
+	var item *studioBoundary
+	for _, candidate := range studioBoundaries() {
+		if candidate.Source == "top_p-invalid_0" {
+			c := candidate
+			item = &c
+			break
+		}
+	}
+	if item == nil || item.Rule != "accept" {
+		t.Fatalf("accept fixture missing: %+v", item)
+	}
+	withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(400)
+		fmt.Fprint(w, `{"error":{"code":"INVALID_REQUEST_FORMAT","message":"top_p must be in (0, 1]"}}`)
+	}, func(c *suite.CaseCtx) {
+		if got := item.run(c); got.Status != suite.StatusFailed {
+			t.Fatalf("accepting a rejected official value must fail: %+v", got)
+		}
+	})
+}
+
+func TestBoundaryRequestIDWithoutEchoIsObservation(t *testing.T) {
+	var item *studioBoundary
+	for _, candidate := range studioBoundaries() {
+		if candidate.Source == "request_id-length_6" {
+			c := candidate
+			item = &c
+			break
+		}
+	}
+	if item == nil {
+		t.Fatal("request_id fixture missing")
+	}
+	withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		wireReply(w, "GLM_OK", "", "stop", nil, 20, 0, false)
+	}, func(c *suite.CaseCtx) {
+		got := item.run(c)
+		if got.Status != suite.StatusPassed {
+			t.Fatalf("length acceptance without echo should pass: %+v", got)
+		}
+		if got.Metrics["request_id_echoed"] != false {
+			t.Fatalf("echo metric missing: %+v", got.Metrics)
+		}
+	})
 }
 
 func TestCodingTupleResult(t *testing.T) {

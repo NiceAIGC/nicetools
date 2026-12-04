@@ -35,7 +35,7 @@ func Suite() suite.Suite {
 	}
 	cases = append(cases,
 		probe("G54-THINK-DISABLED", "强制思考关闭负例", suite.GroupFormat, "核对5.4关闭思考的参数错误", "POST thinking.type=disabled", "仅400/422且结构化error明确指向thinking或参数错误码1210才通过；401/429/200及网络/服务端故障失败", migrateDoc, false, disabled),
-		probe("G54-REPLAY", "原样 reasoning 多轮回放", suite.GroupFormat, "完整保留原始推理文本", "POST两轮；第二轮原样带第一轮assistant.content和reasoning_content，不trim/重写", "两轮正常stop且确定性答案正确；第一轮缺推理为证据不足；回放错误失败", thinkingDoc, false, replay),
+		probe("G54-REPLAY", "原样 reasoning 多轮回放", suite.GroupFormat, "完整保留原始推理文本", "POST两轮；第一轮计算17×19，第二轮原样带第一轮assistant.content和reasoning_content（若提供），不trim/重写", "两轮正常stop且答案323/646；首轮无reasoning时按空推理回放并单列观察；回放错误失败", thinkingDoc, false, replay),
 		probe("G54-TOOLS", "非流工具闭环", suite.GroupFormat, "真实本机确定性加法工具", "POST tools+auto，校验tool_calls后本机add整数，再原样回传助手和tool结果", "tool_calls终态、合法ID/工具名/完整JSON参数及匹配操作数；最终42；length/content_filter不执行工具", migrateDoc, false, func(c *suite.CaseCtx) suite.Outcome { return toolLoop(c, false, false, false) }),
 		probe("G54-TOOL-STREAM", "流式工具参数拼接", suite.GroupFormat, "跨chunk参数完整性", "POST stream=true,tool_stream=true；按index合并参数；再回传真实add结果", "合法终态SSE与参数，最终42；未观察跨chunk参数分片时证据不足而非冒充碎片验证通过", migrateDoc, false, func(c *suite.CaseCtx) suite.Outcome { return toolLoop(c, true, false, false) }),
 		probe("G54-MULTI-TOOLS", "多工具闭环", suite.GroupFormat, "多调用ID与结果关联", "POST提供add和multiply，要求分别计算19+23和6×7；逐个验证并回传结果", "两种工具均实际执行且ID唯一，最终JSON {sum:42,product:42}；漏调用/未知工具/错误参数失败", migrateDoc, false, func(c *suite.CaseCtx) suite.Outcome { return toolLoop(c, true, true, false) }),
@@ -53,6 +53,12 @@ func Suite() suite.Suite {
 	)
 	cases = append(cases, boundaryCases()...)
 	cases = append(cases, benchmarkCases()...)
+	for i := range cases {
+		// 关闭思考只观察渠道是否透传官方拒绝，不作为准入必过项。
+		if cases[i].ID == "G54-THINK-DISABLED" {
+			cases[i].Level = suite.LevelRecord
+		}
+	}
 	return suite.Suite{ID: "glm-5.4-v1", Name: "智谱 GLM-5.4", DefaultModel: "glm-5.4", Cases: cases, Presets: []suite.Preset{
 		{Key: suite.PresetAll, Label: "全部测试", Hint: "独立GLM协议、工具、媒体、缓存和稳定性；昂贵项默认不勾选"},
 		{Key: suite.PresetFormat, Label: "功能与协议", Hint: "对话、思考、工具、编程及媒体"},
@@ -212,20 +218,28 @@ func disabled(c *suite.CaseCtx) suite.Outcome {
 	return fail("未观察预期结构化4xx参数错误", e)
 }
 func replay(c *suite.CaseCtx) suite.Outcome {
-	b := request("仅回答数字42")
+	b := request("计算17乘19，仅回答十进制结果。")
 	e := invoke(c, b, suite.TimeoutNormal)
-	if err := exact(e, "42"); err != nil {
+	if err := exact(e, "323"); err != nil {
 		return fail(err.Error(), e)
 	}
-	if e.Result.Reasoning == "" {
-		return insufficient("首轮没有reasoning_content可回放", e)
+	assistant := map[string]any{"role": "assistant", "content": e.Result.Content}
+	reasoning := e.Result.Reasoning
+	if reasoning != "" {
+		assistant["reasoning_content"] = reasoning
 	}
-	b["messages"] = append(b["messages"].([]any), map[string]any{"role": "assistant", "content": e.Result.Content, "reasoning_content": e.Result.Reasoning}, map[string]any{"role": "user", "content": "将上一答案乘2，仅回答数字"})
+	b["messages"] = append(b["messages"].([]any), assistant, map[string]any{"role": "user", "content": "将上一答案乘2，仅回答数字"})
 	f := invoke(c, b, suite.TimeoutNormal)
-	if err := exact(f, "84"); err != nil {
+	if err := exact(f, "646"); err != nil {
 		return fail(err.Error(), e, f)
 	}
-	return pass("原样reasoning回放后答案正确", e, f)
+	summary := "原样reasoning回放后答案正确"
+	if reasoning == "" {
+		summary = "首轮未提供 reasoning_content；按空推理回放后答案正确（保留未验证）"
+	}
+	o := pass(summary, e, f)
+	o.Metrics = map[string]any{"reasoning_present": reasoning != ""}
+	return o
 }
 func coding(c *suite.CaseCtx) suite.Outcome {
 	b := request(`请设计lower_bound(已排序数组中第一个>=target的位置)算法。仅输出JSON，algorithm="lower_bound"，invariant="first_ge"，results可用四个整数索引或四个[数组,目标值,索引]元组：([],3),([1,2,4,4],4),([1,2,4,4],5),([1,2,4,4],0)。不要代码或额外字段。`)

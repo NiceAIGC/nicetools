@@ -115,11 +115,27 @@ func stabilityOutcome(es []suite.Evidence) suite.Outcome {
 	}
 	return o
 }
+// invokeLarge uses a header timeout long enough for 1M-input/128K-output probes.
+// Transport failure is evidence-insufficient, not proof that the model rejected
+// the request.
+func invokeLarge(c *suite.CaseCtx, b map[string]any) (suite.Evidence, bool) {
+	local := *c
+	local.Client = suite.NewClientWithHeaderTimeout(suite.TimeoutOutput)
+	local.Client.OnRequest = c.OnRequest
+	e := invoke(&local, b, suite.TimeoutOutput)
+	if e.Result.HTTPStatus == 0 || e.Result.ErrKind != "" {
+		return e, false
+	}
+	return e, true
+}
 func longContext(c *suite.CaseCtx) suite.Outcome {
 	// Character count is not advertised as token count. The observed usage calibrates the probe.
 	half := strings.Repeat("天", 475000)
 	b := request("首部标记：GLM54_BEGIN_A7\n" + half + "\n中部标记：GLM54_MIDDLE_B8\n" + half + "\n尾部标记：GLM54_END_C9\n仅原样输出首中尾三个标记，用逗号分隔，不要空格。")
-	e := invoke(c, b, suite.TimeoutLarge)
+	e, ok := invokeLarge(c, b)
+	if !ok {
+		return insufficient("长上下文请求传输失败或超时，未取得可判定响应", e)
+	}
 	if err := exact(e, "GLM54_BEGIN_A7,GLM54_MIDDLE_B8,GLM54_END_C9"); err != nil {
 		return fail(err.Error(), e)
 	}
@@ -138,7 +154,10 @@ func longOutput(c *suite.CaseCtx) suite.Outcome {
 	b := request("只输出JSON对象，唯一键items，其值是从0到9999的全部整数数组，不要省略，不要Markdown。")
 	b["max_tokens"] = 131072
 	b["response_format"] = map[string]any{"type": "json_object"}
-	e := invoke(c, b, suite.TimeoutOutput)
+	e, ok := invokeLarge(c, b)
+	if !ok {
+		return insufficient("长输出请求传输失败或超时，未取得可判定响应", e)
+	}
 	if err := valid(e.Result, "stop"); err != nil {
 		return fail(err.Error(), e)
 	}

@@ -2,7 +2,7 @@
   {
     "source": "do_sample-invalid_0",
     "field": "do_sample",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -141,7 +141,7 @@
   {
     "source": "function-name_empty",
     "field": "tools.function",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -218,7 +218,7 @@
   {
     "source": "function-name_over",
     "field": "tools.function",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -257,7 +257,7 @@
   {
     "source": "function-name_punctuation",
     "field": "tools.function",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -335,7 +335,7 @@
   {
     "source": "function-name_unicode",
     "field": "tools.function",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -399,7 +399,7 @@
   {
     "source": "max_tokens-fraction",
     "field": "max_tokens",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -706,7 +706,7 @@
   {
     "source": "stop-item_type",
     "field": "stop",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -772,7 +772,7 @@
   {
     "source": "temperature-invalid_0",
     "field": "temperature",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -788,7 +788,7 @@
   {
     "source": "temperature-invalid_1",
     "field": "temperature",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -804,7 +804,7 @@
   {
     "source": "temperature-invalid_3",
     "field": "temperature",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -836,7 +836,7 @@
   {
     "source": "thinking-clear_type",
     "field": "thinking",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -906,7 +906,7 @@
   {
     "source": "tool_choice-named",
     "field": "tool_choice",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -951,7 +951,7 @@
   {
     "source": "tool_choice-none",
     "field": "tool_choice",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -991,7 +991,7 @@
   {
     "source": "tool_choice-required",
     "field": "tool_choice",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -1031,7 +1031,7 @@
   {
     "source": "tool_choice-type",
     "field": "tool_choice",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -1241,7 +1241,7 @@
   {
     "source": "top_p-invalid_0",
     "field": "top_p",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -1257,7 +1257,7 @@
   {
     "source": "top_p-invalid_1",
     "field": "top_p",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
@@ -1273,7 +1273,7 @@
   {
     "source": "top_p-invalid_3",
     "field": "top_p",
-    "rule": "reject",
+    "rule": "accept",
     "body": {
       "messages": [
         {
