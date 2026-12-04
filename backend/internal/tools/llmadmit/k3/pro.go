@@ -323,6 +323,30 @@ func proRequiredTool(c *suite.CaseCtx) suite.Outcome {
 	return proOutcome(proToolCall(r), "调用 get_weather 且 ID 和 city=北京 正确", r, ev("required", req, r, retries))
 }
 
+func proToolErrorRecovery(c *suite.CaseCtx) suite.Outcome {
+	first := proToolBody("required")
+	messages := userMsg("查询北京天气。")
+	first["messages"] = messages
+	r, retries := chat(c, first)
+	evidence := ev("工具错误恢复首轮", first, r, retries)
+	if !proToolCall(r) {
+		return pendingAudit("首轮未取得有效的 get_weather 调用，无法验证工具错误后的恢复", evidence)
+	}
+	var envelope struct {
+		Choices []struct {
+			Message map[string]any `json:"message"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal([]byte(r.Raw), &envelope) != nil || len(envelope.Choices) == 0 || envelope.Choices[0].Message == nil {
+		return pendingAudit("首轮助手消息无法完整回传", evidence)
+	}
+	second := proToolBody("none")
+	second["messages"] = append(messages, envelope.Choices[0].Message,
+		toolResultMessage(r.ToolCalls[0], "ERROR: 服务暂时不可用"))
+	r, retries = chat(c, second)
+	return suite.Outcome{Evidence: []suite.Evidence{evidence, ev("tool 回传 ERROR", second, r, retries)}}
+}
+
 func proToolLoop(c *suite.CaseCtx) suite.Outcome {
 	var evidence []suite.Evidence
 	for _, stream := range []bool{false, true} {

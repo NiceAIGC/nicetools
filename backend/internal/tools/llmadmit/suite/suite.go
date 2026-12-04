@@ -4,6 +4,7 @@ package suite
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -131,9 +132,10 @@ func (g Group) Includes(group string) bool {
 
 // Case 是一个准入用例。Run 只在能力豁免判断之后被调用。
 type Case struct {
-	ID    string `json:"id"`   // F-01 / M-38 / B-4K
-	Name  string `json:"name"` // 用例名
-	Level Level  `json:"level"`
+	ID                   string `json:"id"`   // F-01 / M-38 / B-4K
+	Name                 string `json:"name"` // 用例名
+	Level                Level  `json:"level"`
+	ContinueAfterFailure bool   `json:"-"`
 	// Group 是用例分组（gate/format/cache/latency），驱动预设过滤。
 	Group string `json:"group"`
 	// Capability 非空时，未声明支持该能力 → 豁免。
@@ -178,7 +180,7 @@ func (s Suite) Select(preset Group) []Case {
 	for _, c := range s.Cases {
 		// 视频预设不是 group，而是 capability=video 的横切范围。
 		if preset == PresetVideo {
-			if c.Group == GroupGate || c.Capability == "video" {
+			if c.Group == GroupGate || c.Capability == "video" || strings.HasPrefix(c.ID, "GLM-V-") {
 				out = append(out, c)
 			}
 			continue

@@ -23,6 +23,27 @@ import {
   type RoundResult,
 } from "./probe";
 
+interface ProbeHistoryEntry {
+  at: string;
+  model: string;
+  hitRate: number;
+  hits: number;
+  total: number;
+  warmupMs: number;
+  requestMs: number;
+}
+
+const HISTORY_KEY = "prompt-cache-probe-history-v1";
+
+function readHistory(): ProbeHistoryEntry[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    return Array.isArray(value) ? value.slice(0, 10) as ProbeHistoryEntry[] : [];
+  } catch {
+    return [];
+  }
+}
+
 const defaults: ProbeConfig = {
   apiFormat: "anthropic",
   apiKey: "",
@@ -41,6 +62,7 @@ function asPositiveNumber(value: string, fallback: number): number {
 
 export default function PromptCacheProbe() {
   const [config, setConfig] = useState(defaults);
+  const [history, setHistory] = useState<ProbeHistoryEntry[]>(readHistory);
   const [rounds, setRounds] = useState<RoundResult[]>([]);
   const [status, setStatus] = useState("等待开始");
   const [error, setError] = useState("");
@@ -89,6 +111,7 @@ export default function PromptCacheProbe() {
     setError("");
     setIsRunning(true);
 
+    const completedRounds: RoundResult[] = [];
     try {
       for (let index = 1; index <= normalized.rounds; index += 1) {
         setStatus(`第 ${index}/${normalized.rounds} 轮：正在预热`);
@@ -122,9 +145,22 @@ export default function PromptCacheProbe() {
             ),
           ),
         );
-        setRounds((current) => [...current, { index, warmup, results }]);
+        completedRounds.push({ index, warmup, results });
+         setRounds((current) => [...current, { index, warmup, results }]);
       }
       setStatus("测试完成");
+      const validRequests = completedRounds.flatMap((round) => round.results).filter((result) => result.ok);
+      const validWarmups = completedRounds.map((round) => round.warmup).filter((result) => result.ok);
+      const hitCount = validRequests.filter((result) => result.read > 0).length;
+      const nextHistory = [{
+        at: new Date().toISOString(), model: normalized.model,
+        hitRate: validRequests.length ? hitCount / validRequests.length * 100 : 0,
+        hits: hitCount, total: validRequests.length,
+        warmupMs: validWarmups.length ? validWarmups.reduce((sum, result) => sum + result.durationMs, 0) / validWarmups.length : 0,
+        requestMs: validRequests.length ? validRequests.reduce((sum, result) => sum + result.durationMs, 0) / validRequests.length : 0,
+      }, ...history].slice(0, 10);
+      setHistory(nextHistory);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(nextHistory));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "测试过程中发生未知错误。");
       setStatus("测试失败");
@@ -133,6 +169,19 @@ export default function PromptCacheProbe() {
     }
   }
 
+  async function copyResult() {
+    await navigator.clipboard.writeText(JSON.stringify({ apiFormat: config.apiFormat, model: config.model, rounds }, null, 2));
+  }
+
+  function downloadResult() {
+    const blob = new Blob([JSON.stringify({ apiFormat: config.apiFormat, model: config.model, rounds }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "prompt-cache-probe.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
@@ -176,6 +225,7 @@ export default function PromptCacheProbe() {
             </div>
             {total > 0 && <Chip color={hitRate >= 80 ? "success" : hitRate > 0 ? "warning" : "danger"} variant="flat">总命中率 {hitRate.toFixed(0)}%</Chip>}
           </CardHeader>
+          {rounds.length > 0 && <div className="flex gap-2 px-4"><Button size="sm" variant="bordered" onPress={copyResult}>复制 JSON</Button><Button size="sm" variant="bordered" onPress={downloadResult}>导出 JSON</Button></div>}
           <CardBody className="gap-4">
             {total > 0 ? <>
               <Progress aria-label="缓存命中率" value={hitRate} color={hitRate >= 80 ? "success" : hitRate > 0 ? "warning" : "danger"} />
@@ -188,8 +238,9 @@ export default function PromptCacheProbe() {
                 {rounds.map((round) => {
                   const roundHits = round.results.filter((result) => result.ok && result.read > 0).length;
                   const roundErrors = round.results.filter((result) => !result.ok).length;
-                  const warmup = !round.warmup.ok ? "错误" : round.warmup.read > 0 ? "命中" : "写入";
-                  return <div key={round.index} className="rounded-medium border border-default-200 p-3 text-sm"><span className="font-medium">第 {round.index} 轮</span>：预热={warmup}，命中读取={roundHits}/{round.results.length}，重新写入={round.results.length - roundHits - roundErrors}，错误={roundErrors}</div>;
+                  const successful = round.results.filter((item) => item.ok);
+                  const meanMs = successful.reduce((sum, item) => sum + item.durationMs, 0) / Math.max(1, successful.length);
+                  return <div key={round.index} className="rounded-medium border border-default-200 p-3 text-sm"><span className="font-medium">第 {round.index} 轮</span>：首请求={round.warmup.durationMs.toFixed(0)} ms，后续并发均值={meanMs.toFixed(0)} ms，延迟差={(meanMs - round.warmup.durationMs).toFixed(0)} ms；缓存读取={round.results.reduce((sum, item) => sum + item.read, 0)} tokens，写入={round.results.reduce((sum, item) => sum + item.write, 0)} tokens，命中={roundHits}/{round.results.length}，错误={roundErrors}</div>;
                 })}
               </div>
             </> : <p className="py-16 text-center text-sm text-default-400">完成测试后，这里显示每轮的缓存命中情况。</p>}
@@ -197,6 +248,10 @@ export default function PromptCacheProbe() {
           </CardBody>
         </Card>
       </div>
+      {history.length > 0 && <Card shadow="sm" className="border border-default-200">
+        <CardHeader className="flex items-center justify-between gap-3"><p className="font-semibold text-foreground">最近探测</p><Button size="sm" variant="light" onPress={() => { localStorage.removeItem(HISTORY_KEY); setHistory([]); }}>清除历史</Button></CardHeader>
+        <CardBody className="gap-2">{history.map((entry) => <div key={entry.at} className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-default-100 py-2 text-sm"><span>{new Date(entry.at).toLocaleString()} · {entry.model} · 命中 {entry.hits}/{entry.total} ({entry.hitRate.toFixed(0)}%)</span><span className="text-default-500">预热 {entry.warmupMs.toFixed(0)} ms · 并发均值 {entry.requestMs.toFixed(0)} ms</span></div>)}</CardBody>
+      </Card>}
 
       <Accordion variant="bordered">
         <AccordionItem key="guide" aria-label="使用说明" title="测试说明与隐私提示" subtitle="固定前缀预热后，观察并发请求的缓存复用情况">

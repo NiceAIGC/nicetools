@@ -1,0 +1,1369 @@
+[
+  {
+    "source": "do_sample-invalid_0",
+    "field": "do_sample",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "do_sample": "false"
+    }
+  },
+  {
+    "source": "do_sample-valid_0",
+    "field": "do_sample",
+    "rule": "text",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "do_sample": true
+    }
+  },
+  {
+    "source": "format-missing_type",
+    "field": "response_format",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "response_format": {}
+    }
+  },
+  {
+    "source": "format-object_type",
+    "field": "response_format",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "response_format": "json_object"
+    }
+  },
+  {
+    "source": "format-text",
+    "field": "response_format",
+    "rule": "text",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "response_format": {
+        "type": "text"
+      }
+    }
+  },
+  {
+    "source": "format-unknown",
+    "field": "response_format",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "response_format": {
+        "type": "xml"
+      }
+    }
+  },
+  {
+    "source": "function-description_type",
+    "field": "tools.function",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_fixture",
+            "description": 5,
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "function-name_empty",
+    "field": "tools.function",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "function-name_missing",
+    "field": "tools.function",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "function-name_over",
+    "field": "tools.function",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "function-name_punctuation",
+    "field": "tools.function",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "bad.name",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "function-name_type",
+    "field": "tools.function",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": 8,
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "function-name_unicode",
+    "field": "tools.function",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "查询",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "function-parameters_type",
+    "field": "tools.function",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_fixture",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": 5
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "max_tokens-fraction",
+    "field": "max_tokens",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1.5,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "max_tokens-one",
+    "field": "max_tokens",
+    "rule": "length",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "max_tokens-over",
+    "field": "max_tokens",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 131073,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "max_tokens-wrong_type",
+    "field": "max_tokens",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": "many",
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "max_tokens-zero",
+    "field": "max_tokens",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 0,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "message-system-content_type",
+    "field": "messages",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "system",
+          "content": 12
+        },
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "message-system-missing_role",
+    "field": "messages",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "content": "Hi"
+        },
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "message-user-bad_role",
+    "field": "messages",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": "Hi"
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "message-user-content_type",
+    "field": "messages",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": 12
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "message-user-missing_content",
+    "field": "messages",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user"
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "messages-empty",
+    "field": "messages",
+    "rule": "reject",
+    "body": {
+      "messages": [],
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "messages-missing",
+    "field": "messages",
+    "rule": "reject",
+    "body": {
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "messages-object",
+    "field": "messages",
+    "rule": "reject",
+    "body": {
+      "messages": {},
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "messages-system",
+    "field": "messages",
+    "rule": "text",
+    "body": {
+      "messages": [
+        {
+          "role": "system",
+          "content": "Answer briefly."
+        },
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low"
+    }
+  },
+  {
+    "source": "reasoning_effort-invalid_5",
+    "field": "reasoning_effort",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": 5
+    }
+  },
+  {
+    "source": "request_id-length_5",
+    "field": "request_id",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "request_id": "xxxxx"
+    }
+  },
+  {
+    "source": "request_id-length_6",
+    "field": "request_id",
+    "rule": "request_id",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "request_id": {
+        "$generate": "random_text",
+        "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+        "length": 6
+      }
+    }
+  },
+  {
+    "source": "request_id-length_64",
+    "field": "request_id",
+    "rule": "request_id",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "request_id": {
+        "$generate": "random_text",
+        "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+        "length": 64
+      }
+    }
+  },
+  {
+    "source": "request_id-length_65",
+    "field": "request_id",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "request_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  },
+  {
+    "source": "request_id-type",
+    "field": "request_id",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "request_id": 3
+    }
+  },
+  {
+    "source": "stop-item_type",
+    "field": "stop",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "stop": [
+        3
+      ]
+    }
+  },
+  {
+    "source": "stop-type",
+    "field": "stop",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "stop": "STOP"
+    }
+  },
+  {
+    "source": "stream-false",
+    "field": "stream",
+    "rule": "text",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "stream": false
+    }
+  },
+  {
+    "source": "stream-type",
+    "field": "stream",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "stream": "true"
+    }
+  },
+  {
+    "source": "temperature-invalid_0",
+    "field": "temperature",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "temperature": -0.01
+    }
+  },
+  {
+    "source": "temperature-invalid_1",
+    "field": "temperature",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "temperature": 1.01
+    }
+  },
+  {
+    "source": "temperature-invalid_3",
+    "field": "temperature",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "temperature": null
+    }
+  },
+  {
+    "source": "temperature-valid_1",
+    "field": "temperature",
+    "rule": "text",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "temperature": 0.5
+    }
+  },
+  {
+    "source": "thinking-clear_type",
+    "field": "thinking",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "thinking": {
+        "clear_thinking": "false"
+      }
+    }
+  },
+  {
+    "source": "thinking-object_type",
+    "field": "thinking",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "thinking": "enabled"
+    }
+  },
+  {
+    "source": "thinking-type",
+    "field": "thinking",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "thinking": {
+        "type": true
+      }
+    }
+  },
+  {
+    "source": "thinking-unknown",
+    "field": "thinking",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "thinking": {
+        "type": "automatic"
+      }
+    }
+  },
+  {
+    "source": "tool_choice-named",
+    "field": "tool_choice",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call read_fixture with label sample to read the test fixture. Do not invent the result."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_fixture",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": {
+        "type": "function",
+        "function": {
+          "name": "read_fixture"
+        }
+      }
+    }
+  },
+  {
+    "source": "tool_choice-none",
+    "field": "tool_choice",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call read_fixture with label sample to read the test fixture. Do not invent the result."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_fixture",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": "none"
+    }
+  },
+  {
+    "source": "tool_choice-required",
+    "field": "tool_choice",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call read_fixture with label sample to read the test fixture. Do not invent the result."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_fixture",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": "required"
+    }
+  },
+  {
+    "source": "tool_choice-type",
+    "field": "tool_choice",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call read_fixture with label sample to read the test fixture. Do not invent the result."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_fixture",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": 8
+    }
+  },
+  {
+    "source": "tool_choice-unknown",
+    "field": "tool_choice",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call read_fixture with label sample to read the test fixture. Do not invent the result."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_fixture",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": "other"
+    }
+  },
+  {
+    "source": "tool_stream-type",
+    "field": "tool_stream",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tool_stream": "true",
+      "stream": true
+    }
+  },
+  {
+    "source": "tools-missing_function",
+    "field": "tools",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "function"
+        }
+      ]
+    }
+  },
+  {
+    "source": "tools-missing_type",
+    "field": "tools",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "function": {
+            "name": "read_fixture",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "tools-type",
+    "field": "tools",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": {}
+    }
+  },
+  {
+    "source": "tools-unknown_type",
+    "field": "tools",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "tools": [
+        {
+          "type": "unknown",
+          "function": {
+            "name": "read_fixture",
+            "description": "Read the deterministic test fixture. Always call this tool when asked for the fixture.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "sample"
+                  ]
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "source": "top_p-invalid_0",
+    "field": "top_p",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "top_p": 0
+    }
+  },
+  {
+    "source": "top_p-invalid_1",
+    "field": "top_p",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "top_p": 1.01
+    }
+  },
+  {
+    "source": "top_p-invalid_3",
+    "field": "top_p",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "top_p": null
+    }
+  },
+  {
+    "source": "top_p-valid_1",
+    "field": "top_p",
+    "rule": "text",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "top_p": 0.5
+    }
+  },
+  {
+    "source": "user_id-length_128",
+    "field": "user_id",
+    "rule": "text",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "user_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  },
+  {
+    "source": "user_id-length_129",
+    "field": "user_id",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "user_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  },
+  {
+    "source": "user_id-length_5",
+    "field": "user_id",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "user_id": "xxxxx"
+    }
+  },
+  {
+    "source": "user_id-type",
+    "field": "user_id",
+    "rule": "reject",
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with the word GLM_OK."
+        }
+      ],
+      "max_tokens": 1024,
+      "reasoning_effort": "low",
+      "user_id": 3
+    }
+  }
+]

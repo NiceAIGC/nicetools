@@ -22,7 +22,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const showSearch = location.pathname === "/";
-  const wideTool = location.pathname === "/tools/llm-admission";
+  const wideTool = ["/tools/llm-admission", "/tools/text-delimiter"].includes(location.pathname);
   const user = session?.user;
   const displayName = user?.display_name || user?.username || "账户";
   const initials = displayName.slice(0, 1).toUpperCase();

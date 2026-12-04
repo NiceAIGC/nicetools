@@ -46,7 +46,7 @@ function drawSpaced(
 
 function drawWatermark(ctx: CanvasRenderingContext2D, state: CardState) {
   const { style } = state;
-  const text = style.wmText.trim() || "NICETOOLS";
+  const text = style.wmText.trim() || "XXXX";
   const unit = `${text} · `;
   const spacing = style.wmSize / 4;
   ctx.save();

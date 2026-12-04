@@ -87,6 +87,19 @@ func RateCustomerEvidence(id string, evidence []suite.Evidence) (status, reason 
 		}
 		return suite.StatusPassed, "已验证 auto 返回声明的工具、调用 ID 和可解析的 JSON 参数"
 	case "M-25":
+		if evidence[0].Label == "工具错误恢复首轮" {
+			if len(evidence) != 2 || evidence[1].Label != "tool 回传 ERROR" {
+				return "", ""
+			}
+			final := evidence[1].Result
+			if completeChatText(final) && len(final.ToolCalls) == 0 {
+				return suite.StatusPassed, "回传真实助手消息及匹配 ID 的工具错误后，Chat 返回完整最终正文"
+			}
+			if final.HTTPStatus == 200 && final.ErrKind == "" && final.FinishReason == "stop" && !completeChatText(final) {
+				return suite.StatusFailed, "工具错误回传后，响应声明正常结束但没有最终正文"
+			}
+			return "inconclusive", fmt.Sprintf("回传真实工具历史后未取得完整最终正文（HTTP %d，结束原因 %q）", final.HTTPStatus, final.FinishReason)
+		}
 		if evidence[0].Label != "tool 回传 ERROR" || !completeChatText(first) || len(first.ToolCalls) != 0 {
 			return "inconclusive", "没有完整最终正文；旧合成工具历史缺少完整助手推理，不能将拒绝归因为恢复失败"
 		}
@@ -221,6 +234,10 @@ func applyCustomerRating(out suite.Outcome, id string) suite.Outcome {
 			return out
 		}
 	}
-	out.Summary = reason + "；" + out.Summary
+	if out.Summary == "" {
+		out.Summary = reason
+	} else {
+		out.Summary = reason + "；" + out.Summary
+	}
 	return out
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 )
@@ -47,7 +48,9 @@ func readAuditedSSE(body io.Reader, cancel context.CancelFunc, r *CallResult, st
 	scanner.Buffer(make([]byte, 4096), RawCap)
 	audit := &StreamAudit{}
 	r.StreamAudit = audit
-	var data, content strings.Builder
+	var data, content, reasoning strings.Builder
+	toolCalls := map[int]*ToolCall{}
+	var lastFrame time.Time
 	var tail *time.Timer
 	issue := func(name string) {
 		for _, previous := range audit.Issues {
@@ -97,12 +100,24 @@ func readAuditedSSE(body io.Reader, cancel context.CancelFunc, r *CallResult, st
 			r.TTFTMs = ms(start)
 		}
 		audit.Frames++
+		now := time.Now()
+		if !lastFrame.IsZero() && len(r.ITLMsa) < 4096 {
+			r.ITLMsa = append(r.ITLMsa, now.Sub(lastFrame).Milliseconds())
+		}
+		lastFrame = now
 		finishedThisFrame := false
 		for _, choice := range *frame.Choices {
 			var delta struct {
-				Content   string            `json:"content"`
-				Reasoning string            `json:"reasoning_content"`
-				Tools     []json.RawMessage `json:"tool_calls"`
+				Content   string `json:"content"`
+				Reasoning string `json:"reasoning_content"`
+				Tools     []struct {
+					Index    int    `json:"index"`
+					ID       string `json:"id"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
 			}
 			if len(choice.Delta) > 0 && json.Unmarshal(choice.Delta, &delta) != nil {
 				issue("无效 SSE delta")
@@ -115,6 +130,19 @@ func readAuditedSSE(body io.Reader, cancel context.CancelFunc, r *CallResult, st
 				r.TTFTContentMs = ms(start)
 			}
 			content.WriteString(delta.Content)
+			reasoning.WriteString(delta.Reasoning)
+			for _, tc := range delta.Tools {
+				item := toolCalls[tc.Index]
+				if item == nil {
+					item = &ToolCall{}
+					toolCalls[tc.Index] = item
+				}
+				if tc.ID != "" {
+					item.ID = tc.ID
+				}
+				item.Name += tc.Function.Name
+				item.Arguments += tc.Function.Arguments
+			}
 			if choice.FinishReason != "" {
 				if audit.Finished {
 					issue("重复的结束帧")
@@ -162,7 +190,23 @@ func readAuditedSSE(body io.Reader, cancel context.CancelFunc, r *CallResult, st
 		r.ErrKind, r.ErrMsg = "transport", scanErr.Error()
 	}
 	r.Content = content.String()
+	r.Reasoning = reasoning.String()
+	if len(toolCalls) > 0 {
+		indexes := make([]int, 0, len(toolCalls))
+		for index := range toolCalls {
+			indexes = append(indexes, index)
+		}
+		sort.Ints(indexes)
+		for _, index := range indexes {
+			r.ToolCalls = append(r.ToolCalls, *toolCalls[index])
+		}
+	}
 	r.Chunks = audit.Frames
+	for _, gap := range r.ITLMsa {
+		if gap > r.MaxITLMs {
+			r.MaxITLMs = gap
+		}
+	}
 	r.E2EMs = ms(start)
 	finalizeRaw(r, raw.Bytes())
 }

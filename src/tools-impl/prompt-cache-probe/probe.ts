@@ -15,6 +15,7 @@ export interface RequestResult {
   ok: boolean;
   read: number;
   write: number;
+  durationMs: number;
   error?: string;
 }
 
@@ -59,8 +60,9 @@ export async function sendRequest(
   question: string,
   timeoutSeconds: number,
 ): Promise<RequestResult> {
+  const startedAt = performance.now();
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), timeoutSeconds * 1000);
+  const timeout = setTimeout(() => controller.abort(), timeoutSeconds * 1000);
 
   try {
     const response = await fetch(url, {
@@ -96,7 +98,7 @@ export async function sendRequest(
 
     const body = await response.text();
     if (!response.ok) {
-      return { ok: false, read: 0, write: 0, error: `HTTP ${response.status}: ${body.slice(0, 120)}` };
+      return { ok: false, read: 0, write: 0, durationMs: performance.now() - startedAt, error: `HTTP ${response.status}: ${body.slice(0, 120)}` };
     }
 
     const parsed: unknown = JSON.parse(body);
@@ -108,17 +110,19 @@ export async function sendRequest(
         ? numericProperty(usage, "cache_read_input_tokens")
         : numericProperty(promptDetails, "cached_tokens"),
       write: apiFormat === "anthropic" ? numericProperty(usage, "cache_creation_input_tokens") : 0,
+      durationMs: performance.now() - startedAt,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
       read: 0,
+      durationMs: performance.now() - startedAt,
       write: 0,
       error: error instanceof DOMException && error.name === "AbortError" ? "请求超时" : message,
     };
   } finally {
-    window.clearTimeout(timeout);
+    clearTimeout(timeout);
   }
 }
 
@@ -135,5 +139,7 @@ function numericProperty(value: Record<string, unknown>, key: string): number {
 }
 
 export function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, milliseconds);
+  return promise;
 }

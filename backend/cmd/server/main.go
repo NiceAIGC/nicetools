@@ -72,6 +72,25 @@ func run() error {
 	srv := &http.Server{Addr: ":" + c.Port, Handler: api.Run(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	// SIGHUP：蓝绿晋升信号——待命实例退出待命，执行重启恢复并接管队列；幂等。
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	go func() {
+		for range hup {
+			for _, m := range modules {
+				p, ok := m.(interface{ Promote() error })
+				if !ok {
+					continue
+				}
+				if err := p.Promote(); err != nil {
+					log.Printf("promote module %s: %v", m.ID(), err)
+				} else {
+					log.Printf("module %s promoted", m.ID())
+				}
+			}
+		}
+	}()
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
 	log.Printf("listening on :%s", c.Port)

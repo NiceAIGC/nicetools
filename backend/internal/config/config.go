@@ -12,7 +12,13 @@ type Config struct {
 	Port                                                                       string
 	DBPath, StaticDir, CatalogPath, AdminUsername, AdminPassword, PublicOrigin string
 	KimiOfficialAPIKey                                                         string
+	KimiOfficialKeyEncryption                                                  string
 	CookieSecure                                                               bool
+	// Standby：蓝绿并行部署时新实例以待命模式启动（不做重启恢复、不消费队列）。
+	Standby bool
+	// SlotID：蓝绿槽位标识（NICETOOLS_SLOT_ID，建议=发布槽位名）。
+	// 晋升状态按槽位持久化在 DB：晋升后容器重启不再回到待命。
+	SlotID string
 }
 
 func Load() (Config, error) {
@@ -20,8 +26,9 @@ func Load() (Config, error) {
 		Port: value("PORT", "8080"), DBPath: value("DB_PATH", "./data/nicetools.db"),
 		StaticDir: value("STATIC_DIR", "../dist"), CatalogPath: value("TOOL_CATALOG", "../src/tools/catalog.json"),
 		AdminUsername: value("ADMIN_USERNAME", "admin"), AdminPassword: os.Getenv("ADMIN_PASSWORD"),
-		PublicOrigin:       os.Getenv("PUBLIC_ORIGIN"),
-		KimiOfficialAPIKey: strings.TrimSpace(os.Getenv("KIMI_OFFICIAL_API_KEY")),
+		PublicOrigin:              os.Getenv("PUBLIC_ORIGIN"),
+		KimiOfficialAPIKey:        strings.TrimSpace(os.Getenv("KIMI_OFFICIAL_API_KEY")),
+		KimiOfficialKeyEncryption: strings.TrimSpace(os.Getenv("KIMI_OFFICIAL_KEY_ENCRYPTION")),
 	}
 	port, err := strconv.Atoi(c.Port)
 	if err != nil || port < 1 || port > 65535 {
@@ -32,6 +39,15 @@ func Load() (Config, error) {
 		if err != nil {
 			return c, fmt.Errorf("COOKIE_SECURE must be true or false")
 		}
+	}
+	if raw := os.Getenv("NICETOOLS_STANDBY"); raw != "" {
+		c.Standby, err = strconv.ParseBool(raw)
+		if err != nil {
+			return c, fmt.Errorf("NICETOOLS_STANDBY must be true or false")
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("NICETOOLS_SLOT_ID")); v != "" {
+		c.SlotID = v
 	}
 	if c.PublicOrigin != "" {
 		u, err := url.Parse(c.PublicOrigin)

@@ -100,7 +100,7 @@ export const fontOptions = [
   {
     key: "sans",
     label: "黑体（无衬线）",
-    stack: '-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
+    stack: "system-ui,sans-serif",
   },
   { key: "serif", label: "宋体（衬线）", stack: '"Songti SC","STSong","SimSun",serif' },
   { key: "kai", label: "楷体", stack: '"Kaiti SC","STKaiti","KaiTi",serif' },
