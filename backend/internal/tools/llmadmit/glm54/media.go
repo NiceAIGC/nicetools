@@ -179,8 +179,14 @@ func videoOrder(c *suite.CaseCtx) suite.Outcome {
 	if !available {
 		return insufficient("未配置时序视频；协议请求已发，语义证据不足", e)
 	}
-	if err := exact(e, "RED,BLUE,GREEN"); err != nil {
+	if err := valid(e.Result, "stop"); err != nil {
 		return fail(err.Error(), e)
+	}
+	got := strings.ToUpper(strings.TrimSpace(e.Result.Content))
+	got = strings.Trim(got, "。.;；")
+	got = strings.ReplaceAll(got, " ", "")
+	if got != "RED,BLUE,GREEN" {
+		return fail(fmt.Sprintf("正文 %q 未按时间顺序给出红、蓝、绿", e.Result.Content), e)
 	}
 	return pass("视频色彩时序正确", e)
 }

@@ -361,6 +361,28 @@ func TestBoundaryProductionRejectionReplay(t *testing.T) {
 	}
 }
 
+func TestVideoOrderToleratesSpacing(t *testing.T) {
+	for _, tc := range []struct {
+		content string
+		pass    bool
+	}{
+		{"RED,BLUE,GREEN", true},
+		{"RED, BLUE, GREEN", true},
+		{"RED, BLUE, GREEN.", true},
+		{"BLUE,RED,GREEN", false},
+	} {
+		withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			wireReply(w, tc.content, "", "stop", nil, 20, 0, false)
+		}, func(c *suite.CaseCtx) {
+			c.MediaURL = func(name string) string { return "https://fixture.example/" + name }
+			got := videoOrder(c)
+			if (got.Status == suite.StatusPassed) != tc.pass {
+				t.Fatalf("content %q: %+v", tc.content, got)
+			}
+		})
+	}
+}
+
 func TestBoundaryAcceptRequiresHTTP200(t *testing.T) {
 	var item *studioBoundary
 	for _, candidate := range studioBoundaries() {
