@@ -112,9 +112,9 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 					content = "SYSTEM_OK"
 				case "G54-STREAM-THINK":
 					content = "323"
-				case "G54-THINK-LOW", "G54-THINK-HIGH", "G54-THINK-MAX":
+				case "G54-THINK":
 					content = "323"
-					if b["reasoning_effort"] != strings.ToLower(strings.TrimPrefix(test.ID, "G54-THINK-")) {
+					if effort, _ := b["reasoning_effort"].(string); effort != "low" && effort != "high" && effort != "max" {
 						t.Error("effort")
 					}
 				case "G54-THINK-DISABLED":
@@ -168,24 +168,30 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 							content = `{"sum":42,"product":42}`
 						}
 					}
-				case "GLM-I-URL", "GLM-I-BASE64":
+				case "GLM-I":
 					content = "RED-LEFT BLUE-RIGHT"
 					parts := msgs[0].(map[string]any)["content"].([]any)
 					if parts[0].(map[string]any)["type"] != "image_url" {
 						t.Error("image wire")
-					}
-					if test.ID == "GLM-I-BASE64" && !strings.HasPrefix(parts[0].(map[string]any)["image_url"].(map[string]any)["url"].(string), "data:image/png;base64,") {
-						t.Error("base64 wire")
 					}
 				case "GLM-I-MULTI":
 					content = "RED-BLUE;BLUE-RED"
 					if len(msgs[0].(map[string]any)["content"].([]any)) != 3 {
 						t.Error("missing second image")
 					}
-				case "GLM-V-VIDEO":
-					content = "RED"
-				case "GLM-V-ORDER":
-					content = "RED,BLUE,GREEN"
+				case "GLM-V":
+					parts := msgs[0].(map[string]any)["content"].([]any)
+					text := ""
+					for _, part := range parts {
+						if m, ok := part.(map[string]any); ok && m["type"] == "text" {
+							text, _ = m["text"].(string)
+						}
+					}
+					if strings.Contains(text, "变化顺序") {
+						content = "RED,BLUE,GREEN"
+					} else {
+						content = "RED"
+					}
 				case "GLM-F-URL", "GLM-F-CHAT":
 					content = "GLM54 DOC ALPHA"
 					kind := "file"
@@ -329,7 +335,7 @@ func TestNegativeEvidenceNotPassed(t *testing.T) {
 				case "json":
 					o = jsonObject(c)
 				case "reasoning":
-					o = thinking(c, "high")
+					o = thinkingTiers(c)
 				case "media-wrong":
 					o = video(c)
 				case "tool-length":

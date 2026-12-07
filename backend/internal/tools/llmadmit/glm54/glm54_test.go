@@ -36,8 +36,8 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 	if s.ID != "glm-5.4-v1" || s.Name != "智谱 GLM-5.4" || s.DefaultModel != "glm-5.4" {
 		t.Fatalf("identity: %+v", s)
 	}
-	if len(s.Cases) != 83 {
-		t.Fatalf("expected 83 cases, got %d", len(s.Cases))
+	if len(s.Cases) != 78 {
+		t.Fatalf("expected 78 cases, got %d", len(s.Cases))
 	}
 	ids := map[string]bool{}
 	defaultCases := map[string]bool{}
@@ -55,8 +55,8 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 		}
 	}
 	for _, id := range []string{
-		"G54-CHAT", "G54-SSE", "G54-JSON", "G54-STREAM-THINK", "G54-STREAM-CHUNK-USAGE", "G54-STREAM-ERROR-CONTENT-TYPE", "G54-MODEL-IDENTITY", "G54-SYSTEM", "G54-THINK-HIGH", "G54-TOOLS", "G54-TOOL-STREAM", "G54-AGENT",
-		"GLM-I-BASE64", "GLM-V-ORDER", "G54-CACHE", "G54-STABILITY",
+		"G54-CHAT", "G54-SSE", "G54-JSON", "G54-STREAM-THINK", "G54-STREAM-CHUNK-USAGE", "G54-STREAM-ERROR-CONTENT-TYPE", "G54-SYSTEM", "G54-THINK", "G54-TOOLS", "G54-TOOL-STREAM", "G54-AGENT",
+		"GLM-I", "GLM-V", "G54-CACHE", "G54-STABILITY",
 		"G54-STUDIO-MESSAGES-MISSING", "G54-STUDIO-MESSAGES-OBJECT",
 		"G54-STUDIO-TOOLS-MISSING_FUNCTION", "G54-STUDIO-MAX_TOKENS-ONE",
 	} {
@@ -75,7 +75,7 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 	}
 }
 func TestChatPositiveAndBusinessError(t *testing.T) {
-	body := `{"choices":[{"message":{"content":"GLM54_OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":2,"total_tokens":10}}`
+	body := `{"model":"glm-5.4","choices":[{"message":{"content":"GLM54_OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":2,"total_tokens":10}}`
 	withServer(t, func(w http.ResponseWriter, r *http.Request) { reply(w, r, body) }, func(c *suite.CaseCtx) {
 		if o := simple(c); o.Status != suite.StatusPassed {
 			t.Fatalf("positive: %+v", o)

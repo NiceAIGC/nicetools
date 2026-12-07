@@ -69,13 +69,28 @@ func Media(name string) ([]byte, string, bool) {
 
 func mediaCases() []suite.Case {
 	return []suite.Case{
-		probe("GLM-I-URL", "GLM54 图片 URL理解", suite.GroupFormat, "官方image_url公网URL wire协议及语义", "POST content=[{type:image_url,image_url:{url:MediaURL}} ,{type:text,text:识别格子颜色顺序}]。本机生成128×64红左蓝右色块图，提示词不泄露正确颜色", "真实HTTP请求且完整答案明确颜色；缺少MediaURL则已发请求并留证、状态inconclusive；服务拒绝或答错失败", visionDoc, false, func(c *suite.CaseCtx) suite.Outcome { return image(c, false) }),
-		probe("GLM-I-BASE64", "GLM54 图片 Base64", suite.GroupFormat, "官方image_url Data URL形态", "POST content=[{type:image_url,image_url:{url:data:image/png;base64,Media(...)}} ,{type:text,text:识别左右色块}]", "请求体精确含本地PNG Base64；完整识别红左蓝右；其它错误失败", visionDoc, false, func(c *suite.CaseCtx) suite.Outcome { return image(c, true) }),
+		probe("GLM-I", "GLM54 图片 Base64 与 URL", suite.GroupFormat, "官方 image_url 两种传输形态合并验证", "分别 POST Base64 Data URL 与公网 MediaURL；同一张红左蓝右图，识别左右颜色", "Base64必须通过；配置URL时URL也必须通过；URL未配置为证据不足；任一失败失败", visionDoc, false, imageBoth),
 		probe("GLM-I-MULTI", "GLM54 多图顺序理解", suite.GroupFormat, "多个image_url块位置与内容结合", "POST两张独立2×2棋盘媒体URL，先红蓝、再蓝红；要求按图序每图报告左右颜色", "两个URL都在真实请求，答序及颜色都精确；缺媒体地址inconclusive，拒绝或错序失败", visionDoc, false, multiImage),
-		probe("GLM-V-VIDEO", "GLM54 视频理解", suite.GroupFormat, "官方video_url URL协议", "POST content=[{type:video_url,video_url:{url:MediaURL(red.mp4)}},{type:text,text:说明主色}]，thinking.type=enabled", "真实请求且明确识别视频红色物体；无媒体URL时仍发送文本+不可解析占位URL请求并记录后inconclusive；服务拒绝/错答失败", visionDoc, false, video),
-		probe("GLM-V-ORDER", "GLM54 视频时序", suite.GroupFormat, "核对视频帧序列而非静态识别", "POST video_url=MediaURL(order-red-blue-green.mp4)，请求按时间先后报告颜色", "完整stop且精确RED,BLUE,GREEN；缺URL已发送请求后inconclusive；拒绝或错序失败", visionDoc, false, videoOrder),
+		probe("GLM-V", "GLM54 视频内容与时序", suite.GroupFormat, "官方 video_url 内容与时序合并验证", "分别 POST 红色视频与红蓝绿时序视频，要求识别主色及时间顺序", "两段均真实请求且答案精确；缺URL为证据不足；拒绝/错答/错序失败", visionDoc, false, videoBoth),
 		probe("GLM-F-URL", "GLM54 文件 file_url 格式", suite.GroupFormat, "vision官方示例 wire形态单独观察", "POST content=[{type:file_url,file_url:{url:MediaURL(glm54-fixture.pdf)}},{type:text,text:提取唯一短语}]", "真实请求并应抽取GLM54 DOC ALPHA；形态来自vision页，参数拒绝留证并待核实，不推断另一形态", visionDoc, false, func(c *suite.CaseCtx) suite.Outcome { return fileProbe(c, true) }),
 		probe("GLM-F-CHAT", "GLM54 文件 file/file_url 格式", suite.GroupFormat, "Chat Completion API另一官方示例wire形态独立观察", "POST content=[{type:file,file:{file_url:MediaURL(glm54-fixture.pdf)}},{type:text,text:提取唯一短语}]", "真实请求并应抽取GLM54 DOC ALPHA；形态来自Z.ai chat-completion示例，独立记录不强制统一", "https://docs.z.ai/api-reference/llm/chat-completion.md", false, func(c *suite.CaseCtx) suite.Outcome { return fileProbe(c, false) }),
+	}
+}
+func imageBoth(c *suite.CaseCtx) suite.Outcome {
+	base64Outcome := image(c, true)
+	urlOutcome := image(c, false)
+	evidence := append([]suite.Evidence{}, base64Outcome.Evidence...)
+	evidence = append(evidence, urlOutcome.Evidence...)
+	if base64Outcome.Status != suite.StatusPassed {
+		return fail("Base64："+base64Outcome.Summary, evidence...)
+	}
+	switch urlOutcome.Status {
+	case suite.StatusPassed:
+		return pass("Base64 与 URL 图像语义均正确", evidence...)
+	case suite.StatusSkipped:
+		return insufficient("Base64 通过；URL 媒体未配置，语义未验证："+urlOutcome.Summary, evidence...)
+	default:
+		return fail("URL："+urlOutcome.Summary, evidence...)
 	}
 }
 func image(c *suite.CaseCtx, base64Mode bool) suite.Outcome {
@@ -141,6 +156,23 @@ func multiImage(c *suite.CaseCtx) suite.Outcome {
 		return fail(err.Error(), e)
 	}
 	return pass("多图内容及顺序正确", e)
+}
+func videoBoth(c *suite.CaseCtx) suite.Outcome {
+	contentOutcome := video(c)
+	orderOutcome := videoOrder(c)
+	evidence := append([]suite.Evidence{}, contentOutcome.Evidence...)
+	evidence = append(evidence, orderOutcome.Evidence...)
+	if contentOutcome.Status != suite.StatusPassed {
+		return fail("视频内容："+contentOutcome.Summary, evidence...)
+	}
+	switch orderOutcome.Status {
+	case suite.StatusPassed:
+		return pass("视频内容与时序均正确", evidence...)
+	case suite.StatusSkipped:
+		return insufficient("内容识别通过；时序媒体未配置："+orderOutcome.Summary, evidence...)
+	default:
+		return fail("视频时序："+orderOutcome.Summary, evidence...)
+	}
 }
 func video(c *suite.CaseCtx) suite.Outcome {
 	u := "https://media.example.invalid/glm54-clip-a.mp4"

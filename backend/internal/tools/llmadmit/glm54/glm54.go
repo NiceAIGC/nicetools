@@ -24,20 +24,18 @@ const (
 // Suite is registered by the llmadmit owner. No capability declaration exempts a selected probe.
 func Suite() suite.Suite {
 	cases := []suite.Case{
-		probe("G54-CHAT", "基础对话与 usage", suite.GroupGate, "单轮中文定值回答", "POST /chat/completions；要求仅回答 GLM54_OK", "HTTP200、stop、精确正文、有效正数usage；HTTP错误、截断、错误答案或缺usage失败", modelDoc, false, simple),
+		probe("G54-CHAT", "基础对话、usage 与模型一致性", suite.GroupGate, "单轮中文定值回答", "POST /chat/completions；要求仅回答 GLM54_OK，并核对响应 model", "HTTP200、stop、精确正文、有效正数usage、响应model与请求一致；HTTP错误、截断、错误答案、缺usage或模型不一致失败", modelDoc, false, simple),
 		probe("G54-SSE", "SSE 完整性及尾 usage", suite.GroupFormat, "核验流式终态而非仅首字节", "POST /chat/completions，stream=true；检查每帧、finish_reason、尾usage、[DONE]及其后数据", "完整正文、唯一stop终态、DONE、终态usage，无坏帧/流内错误/终态后增量；否则失败", streamDoc, false, stream),
 		probe("G54-STREAM-THINK", "流式思考三档", suite.GroupFormat, "核验流式下 low/high/max 仍输出推理", "分别 POST stream=true, include_usage；reasoning_effort=low/high/max，计算17×19", "三档均完整stop、正文323，且有 reasoning_content 或正的 reasoning_tokens；否则失败", thinkingDoc, false, streamThink),
 		probe("G54-STREAM-CHUNK-USAGE", "流式逐块 usage", suite.GroupFormat, "核验 chunk_include_usage 真正生效", "POST stream=true；stream_options={include_usage:true,chunk_include_usage:true}，仅回答OK", "至少2个数据帧且过半数据帧携带usage，正文OK、正常stop；只在尾帧或少数帧给usage失败", streamDoc, false, streamChunkUsage),
 		probe("G54-STREAM-ERROR-CONTENT-TYPE", "流式拒绝错误类型", suite.GroupFormat, "防止错误正文是JSON却声明SSE", "POST stream=true 且 max_tokens=0，触发参数拒绝", "HTTP 400/422、结构化JSON error；Content-Type不得为text/event-stream（空或application/json均可）", streamDoc, false, streamErrorContentType),
 		probe("G54-JSON", "JSON object", suite.GroupFormat, "结构化输出", "POST response_format={type:json_object}，要求精确对象{sum:42,label:glm54}", "完整stop响应、可解析对象且字段和值精确一致；额外字段/错误类型/Markdown失败", modelDoc, false, jsonObject),
-		probe("G54-MODEL-IDENTITY", "响应模型一致性", suite.GroupFormat, "核对实际回包模型未被渠道静默替换", "POST固定提示；读取响应 JSON 的 model 字段，与请求 model 比较（忽略大小写及 -/./_ 差异）", "200、正文GLM54_OK且响应 model 与请求一致；字段缺失为证据不足，模型不同则为失败", "https://github.com/0xgeorgemathew/zcode-agent/blob/01c35f243d49504c026ced17e0eaa5fc0953e160/packages/cli/test/live/glm54-acceptance.test.js", false, modelIdentity),
 		probe("G54-SYSTEM", "系统指令遵循", suite.GroupFormat, "核对 system role 约束不被忽略", "POST system=只能回答SYSTEM_OK，user=现在回答要求的结果", "200、stop且正文精确SYSTEM_OK；正文为空/被user覆盖/多输出失败", modelDoc, false, systemAdherence),
 	}
 	cases[0].ContinueAfterFailure = true
-	for _, effort := range []string{"low", "high", "max"} {
-		e := effort
-		cases = append(cases, probe("G54-THINK-"+strings.ToUpper(e), "思考档位 "+e, suite.GroupFormat, "分别验证官方思考参数可调用及推理字段", "POST thinking={type:enabled,clear_thinking:false}, reasoning_effort="+e+"；计算17×19", "完整stop正文323且reasoning_content非空；缺推理证据为证据不足，不用token长短冒充档位强度证明", migrateDoc, false, func(c *suite.CaseCtx) suite.Outcome { return thinking(c, e) }))
-	}
+	cases = append(cases,
+		probe("G54-THINK", "思考档位三档", suite.GroupFormat, "合并验证 low/high/max 思考参数及推理字段", "分别 POST thinking={type:enabled,clear_thinking:false}, reasoning_effort=low/high/max；计算17×19", "三档均完整stop正文323且有推理正文或正的推理用量；缺推理证据为证据不足，不用token长短冒充档位强度证明", migrateDoc, false, thinkingTiers),
+	)
 	cases = append(cases,
 		probe("G54-THINK-DISABLED", "强制思考关闭负例", suite.GroupFormat, "核对5.4关闭思考的参数错误", "POST thinking.type=disabled", "仅400/422且结构化error明确指向thinking或参数错误码1210才通过；401/429/200及网络/服务端故障失败", migrateDoc, false, disabled),
 		probe("G54-REPLAY", "原样 reasoning 多轮回放", suite.GroupFormat, "完整保留原始推理文本", "POST两轮；第一轮计算17×19，第二轮原样带第一轮assistant.content和reasoning_content（若提供），不trim/重写", "两轮正常stop且答案323/646；首轮无reasoning时按空推理回放并单列观察；回放错误失败", thinkingDoc, false, replay),
@@ -154,9 +152,20 @@ func exact(e suite.Evidence, want string) error {
 	}
 	return nil
 }
-func modelIdentity(c *suite.CaseCtx) suite.Outcome {
-	b := request("仅回答 GLM54_OK，不要其他字符。")
+func systemAdherence(c *suite.CaseCtx) suite.Outcome {
+	b := request("请遵守系统指令。")
+	b["messages"] = []any{
+		map[string]any{"role": "system", "content": "你只能回答 SYSTEM_OK，不要其它字符。"},
+		map[string]any{"role": "user", "content": "现在回答要求的结果。"},
+	}
 	e := invoke(c, b, suite.TimeoutNormal)
+	if err := exact(e, "SYSTEM_OK"); err != nil {
+		return fail(err.Error(), e)
+	}
+	return pass("system role 约束生效", e)
+}
+func simple(c *suite.CaseCtx) suite.Outcome {
+	e := invoke(c, request("仅回答 GLM54_OK，不要其他字符。"), suite.TimeoutNormal)
 	if err := exact(e, "GLM54_OK"); err != nil {
 		return fail(err.Error(), e)
 	}
@@ -180,28 +189,9 @@ func modelIdentity(c *suite.CaseCtx) suite.Outcome {
 	if normalize(wire.Model) != normalize(want) {
 		return fail(fmt.Sprintf("响应 model=%q，请求 model=%q", wire.Model, want), e)
 	}
-	o := pass("响应 model 与请求一致", e)
+	o := pass("对话、usage 与响应 model 正确", e)
 	o.Metrics = map[string]any{"request_model": want, "response_model": wire.Model}
 	return o
-}
-func systemAdherence(c *suite.CaseCtx) suite.Outcome {
-	b := request("请遵守系统指令。")
-	b["messages"] = []any{
-		map[string]any{"role": "system", "content": "你只能回答 SYSTEM_OK，不要其它字符。"},
-		map[string]any{"role": "user", "content": "现在回答要求的结果。"},
-	}
-	e := invoke(c, b, suite.TimeoutNormal)
-	if err := exact(e, "SYSTEM_OK"); err != nil {
-		return fail(err.Error(), e)
-	}
-	return pass("system role 约束生效", e)
-}
-func simple(c *suite.CaseCtx) suite.Outcome {
-	e := invoke(c, request("仅回答 GLM54_OK，不要其他字符。"), suite.TimeoutNormal)
-	if err := exact(e, "GLM54_OK"); err != nil {
-		return fail(err.Error(), e)
-	}
-	return pass("对话与usage正确", e)
 }
 func streamThink(c *suite.CaseCtx) suite.Outcome {
 	evidence := []suite.Evidence{}
@@ -342,17 +332,26 @@ func jsonObject(c *suite.CaseCtx) suite.Outcome {
 	}
 	return pass("JSON对象精确匹配", e)
 }
-func thinking(c *suite.CaseCtx, effort string) suite.Outcome {
-	b := request("计算17乘19，仅回答十进制结果。")
-	b["reasoning_effort"] = effort
-	e := invoke(c, b, suite.TimeoutNormal)
-	if err := exact(e, "323"); err != nil {
-		return fail(err.Error(), e)
+func thinkingTiers(c *suite.CaseCtx) suite.Outcome {
+	evidence := []suite.Evidence{}
+	missing := false
+	for _, effort := range []string{"low", "high", "max"} {
+		b := request("计算17乘19，仅回答十进制结果。")
+		b["reasoning_effort"] = effort
+		e := invoke(c, b, suite.TimeoutNormal)
+		e.Label = "思考档位 " + effort
+		evidence = append(evidence, e)
+		if err := exact(e, "323"); err != nil {
+			return fail(err.Error(), evidence...)
+		}
+		if strings.TrimSpace(e.Result.Reasoning) == "" && (e.Result.Usage == nil || e.Result.Usage.ReasoningTokens <= 0) {
+			missing = true
+		}
 	}
-	if e.Result.Reasoning == "" {
-		return insufficient("档位被接受但未返回reasoning_content；不证明推理档位生效", e)
+	if missing {
+		return insufficient("至少一档被接受但缺少推理正文和推理用量", evidence...)
 	}
-	return pass("档位请求及推理字段有效；不比较推理长度", e)
+	return pass("三档思考均返回推理证据", evidence...)
 }
 func disabled(c *suite.CaseCtx) suite.Outcome {
 	b := request("仅回答OK")
