@@ -26,6 +26,9 @@ func Suite() suite.Suite {
 	cases := []suite.Case{
 		probe("G54-CHAT", "基础对话与 usage", suite.GroupGate, "单轮中文定值回答", "POST /chat/completions；要求仅回答 GLM54_OK", "HTTP200、stop、精确正文、有效正数usage；HTTP错误、截断、错误答案或缺usage失败", modelDoc, false, simple),
 		probe("G54-SSE", "SSE 完整性及尾 usage", suite.GroupFormat, "核验流式终态而非仅首字节", "POST /chat/completions，stream=true；检查每帧、finish_reason、尾usage、[DONE]及其后数据", "完整正文、唯一stop终态、DONE、终态usage，无坏帧/流内错误/终态后增量；否则失败", streamDoc, false, stream),
+		probe("G54-STREAM-THINK", "流式思考三档", suite.GroupFormat, "核验流式下 low/high/max 仍输出推理", "分别 POST stream=true, include_usage；reasoning_effort=low/high/max，计算17×19", "三档均完整stop、正文323，且有 reasoning_content 或正的 reasoning_tokens；否则失败", thinkingDoc, false, streamThink),
+		probe("G54-STREAM-CHUNK-USAGE", "流式逐块 usage", suite.GroupFormat, "核验 chunk_include_usage 真正生效", "POST stream=true；stream_options={include_usage:true,chunk_include_usage:true}，仅回答OK", "至少2个数据帧且过半数据帧携带usage，正文OK、正常stop；只在尾帧或少数帧给usage失败", streamDoc, false, streamChunkUsage),
+		probe("G54-STREAM-ERROR-CONTENT-TYPE", "流式拒绝错误类型", suite.GroupFormat, "防止错误正文是JSON却声明SSE", "POST stream=true 且 max_tokens=0，触发参数拒绝", "HTTP 400/422、结构化JSON error；Content-Type不得为text/event-stream（空或application/json均可）", streamDoc, false, streamErrorContentType),
 		probe("G54-JSON", "JSON object", suite.GroupFormat, "结构化输出", "POST response_format={type:json_object}，要求精确对象{sum:42,label:glm54}", "完整stop响应、可解析对象且字段和值精确一致；额外字段/错误类型/Markdown失败", modelDoc, false, jsonObject),
 		probe("G54-MODEL-IDENTITY", "响应模型一致性", suite.GroupFormat, "核对实际回包模型未被渠道静默替换", "POST固定提示；读取响应 JSON 的 model 字段，与请求 model 比较（忽略大小写及 -/./_ 差异）", "200、正文GLM54_OK且响应 model 与请求一致；字段缺失为证据不足，模型不同则为失败", "https://github.com/0xgeorgemathew/zcode-agent/blob/01c35f243d49504c026ced17e0eaa5fc0953e160/packages/cli/test/live/glm54-acceptance.test.js", false, modelIdentity),
 		probe("G54-SYSTEM", "系统指令遵循", suite.GroupFormat, "核对 system role 约束不被忽略", "POST system=只能回答SYSTEM_OK，user=现在回答要求的结果", "200、stop且正文精确SYSTEM_OK；正文为空/被user覆盖/多输出失败", modelDoc, false, systemAdherence),
@@ -200,6 +203,107 @@ func simple(c *suite.CaseCtx) suite.Outcome {
 	}
 	return pass("对话与usage正确", e)
 }
+func streamThink(c *suite.CaseCtx) suite.Outcome {
+	evidence := []suite.Evidence{}
+	for _, effort := range []string{"low", "high", "max"} {
+		b := request("计算17乘19，仅回答十进制结果。")
+		b["reasoning_effort"] = effort
+		b["stream"] = true
+		b["stream_options"] = map[string]any{"include_usage": true}
+		e := invoke(c, b, suite.TimeoutNormal)
+		e.Label = "流式思考 " + effort
+		evidence = append(evidence, e)
+		if err := exact(e, "323"); err != nil {
+			return fail("流式 "+effort+"："+err.Error(), evidence...)
+		}
+		if _, err := audit(e.Result); err != nil {
+			return fail("流式 "+effort+"："+err.Error(), evidence...)
+		}
+		if strings.TrimSpace(e.Result.Reasoning) == "" && (e.Result.Usage == nil || e.Result.Usage.ReasoningTokens <= 0) {
+			return fail("流式 "+effort+" 缺少 reasoning_content 或 reasoning_tokens", evidence...)
+		}
+	}
+	return pass("三档流式思考均返回推理证据", evidence...)
+}
+
+func streamChunkUsage(c *suite.CaseCtx) suite.Outcome {
+	b := request("只回答 OK，不要其它字符。")
+	b["max_tokens"] = 4096
+	b["stream"] = true
+	b["stream_options"] = map[string]any{"include_usage": true, "chunk_include_usage": true}
+	e := invoke(c, b, suite.TimeoutNormal)
+	e.Label = "chunk_include_usage"
+	if err := exact(e, "OK"); err != nil {
+		return fail(err.Error(), e)
+	}
+	frames, usageFrames, err := countUsageFrames(e.Result.Raw)
+	if err != nil {
+		return fail("解析 SSE 失败："+err.Error(), e)
+	}
+	o := pass(fmt.Sprintf("逐块 usage %d/%d 帧", usageFrames, frames), e)
+	o.Metrics = map[string]any{"frames": frames, "usage_frames": usageFrames}
+	if usageFrames < 2 || usageFrames*2 < frames {
+		o = fail(fmt.Sprintf("chunk_include_usage 仅在 %d/%d 帧返回 usage，未实现逐块 usage", usageFrames, frames), e)
+		o.Metrics = map[string]any{"frames": frames, "usage_frames": usageFrames}
+	}
+	return o
+}
+
+func countUsageFrames(raw string) (frames, usageFrames int, err error) {
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var frame struct {
+			Usage json.RawMessage `json:"usage"`
+		}
+		if json.Unmarshal([]byte(payload), &frame) != nil {
+			return 0, 0, fmt.Errorf("无效 SSE JSON")
+		}
+		frames++
+		if len(frame.Usage) > 0 && string(frame.Usage) != "null" {
+			usageFrames++
+		}
+	}
+	if frames == 0 {
+		return 0, 0, fmt.Errorf("没有数据帧")
+	}
+	return frames, usageFrames, nil
+}
+
+func streamErrorContentType(c *suite.CaseCtx) suite.Outcome {
+	b := request("hi")
+	b["stream"] = true
+	b["max_tokens"] = 0
+	e := invoke(c, b, suite.TimeoutNormal)
+	e.Label = "流式参数拒绝"
+	if e.Result.HTTPStatus != 400 && e.Result.HTTPStatus != 422 {
+		return fail(fmt.Sprintf("应拒绝无效 max_tokens，实际 HTTP %d", e.Result.HTTPStatus), e)
+	}
+	var envelope struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal([]byte(e.Result.Raw), &envelope) != nil || len(envelope.Error) == 0 || string(envelope.Error) == "null" {
+		return fail("错误正文不是结构化 JSON error", e)
+	}
+	ct := ""
+	for k, v := range e.Result.ResponseHeaders {
+		if strings.EqualFold(k, "Content-Type") {
+			ct = v
+			break
+		}
+	}
+	if strings.Contains(strings.ToLower(ct), "text/event-stream") {
+		return fail("错误正文为 JSON，但 Content-Type 声明为 text/event-stream", e)
+	}
+	return pass("流式参数拒绝返回 JSON 错误，未声明 SSE", e)
+}
+
 func stream(c *suite.CaseCtx) suite.Outcome {
 	b := request("仅回答 GLM54_OK，不要其他字符。")
 	b["stream_options"] = map[string]any{"include_usage": true}

@@ -78,6 +78,23 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 					assertStudioBoundaryWire(t, w, boundary, b)
 					return
 				}
+				if test.ID == "G54-STREAM-CHUNK-USAGE" {
+					w.Header().Set("Content-Type", "text/event-stream")
+					usage := map[string]any{"prompt_tokens": 20, "completion_tokens": 3, "total_tokens": 23}
+					frame := func(v any) { raw, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", raw) }
+					for _, part := range []string{"O", "K"} {
+						frame(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": part}}}, "usage": usage})
+					}
+					frame(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}, "usage": usage})
+					fmt.Fprint(w, "data: [DONE]\n\n")
+					return
+				}
+				if test.ID == "G54-STREAM-ERROR-CONTENT-TYPE" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(400)
+					fmt.Fprint(w, `{"error":{"code":1210,"message":"max_tokens invalid"}}`)
+					return
+				}
 				msgs := b["messages"].([]any)
 				stream, _ := b["stream"].(bool)
 				content, reason, finish := "GLM54_OK", " reasoning\nverbatim \t", "stop"
@@ -93,6 +110,8 @@ func TestAllCasesMakeRealRequestsAndEvidence(t *testing.T) {
 					content = `{"sum":42,"label":"glm54"}`
 				case "G54-SYSTEM":
 					content = "SYSTEM_OK"
+				case "G54-STREAM-THINK":
+					content = "323"
 				case "G54-THINK-LOW", "G54-THINK-HIGH", "G54-THINK-MAX":
 					content = "323"
 					if b["reasoning_effort"] != strings.ToLower(strings.TrimPrefix(test.ID, "G54-THINK-")) {
@@ -381,6 +400,28 @@ func TestVideoOrderToleratesSpacing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStreamChunkUsageRejectsTailOnly(t *testing.T) {
+	withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		wireReply(w, "OK", "", "stop", nil, 20, 0, true)
+	}, func(c *suite.CaseCtx) {
+		if got := streamChunkUsage(c); got.Status != suite.StatusFailed {
+			t.Fatalf("tail-only usage must fail: %+v", got)
+		}
+	})
+}
+
+func TestStreamErrorContentTypeRejectsSSEFlag(t *testing.T) {
+	withServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(400)
+		fmt.Fprint(w, `{"error":{"code":1210,"message":"invalid"}}`)
+	}, func(c *suite.CaseCtx) {
+		if got := streamErrorContentType(c); got.Status != suite.StatusFailed {
+			t.Fatalf("SSE content type on JSON error must fail: %+v", got)
+		}
+	})
 }
 
 func TestBoundaryAcceptRequiresHTTP200(t *testing.T) {

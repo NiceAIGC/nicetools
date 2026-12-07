@@ -36,8 +36,8 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 	if s.ID != "glm-5.4-v1" || s.Name != "智谱 GLM-5.4" || s.DefaultModel != "glm-5.4" {
 		t.Fatalf("identity: %+v", s)
 	}
-	if len(s.Cases) != 80 {
-		t.Fatalf("expected 80 cases, got %d", len(s.Cases))
+	if len(s.Cases) != 83 {
+		t.Fatalf("expected 83 cases, got %d", len(s.Cases))
 	}
 	ids := map[string]bool{}
 	defaultCases := map[string]bool{}
@@ -55,7 +55,7 @@ func TestSuiteIdentityCountsAndDocs(t *testing.T) {
 		}
 	}
 	for _, id := range []string{
-		"G54-CHAT", "G54-SSE", "G54-JSON", "G54-MODEL-IDENTITY", "G54-SYSTEM", "G54-THINK-HIGH", "G54-TOOLS", "G54-TOOL-STREAM", "G54-AGENT",
+		"G54-CHAT", "G54-SSE", "G54-JSON", "G54-STREAM-THINK", "G54-STREAM-CHUNK-USAGE", "G54-STREAM-ERROR-CONTENT-TYPE", "G54-MODEL-IDENTITY", "G54-SYSTEM", "G54-THINK-HIGH", "G54-TOOLS", "G54-TOOL-STREAM", "G54-AGENT",
 		"GLM-I-BASE64", "GLM-V-ORDER", "G54-CACHE", "G54-STABILITY",
 		"G54-STUDIO-MESSAGES-MISSING", "G54-STUDIO-MESSAGES-OBJECT",
 		"G54-STUDIO-TOOLS-MISSING_FUNCTION", "G54-STUDIO-MAX_TOKENS-ONE",
