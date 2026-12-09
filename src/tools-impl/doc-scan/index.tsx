@@ -8,6 +8,7 @@ import {
   CardBody,
   CardHeader,
   Chip,
+  Input,
   Modal,
   ModalBody,
   ModalContent,
@@ -21,14 +22,19 @@ import {
 } from "@heroui/react";
 import {
   buildPdf,
+  computePageGeometry,
   loadSavedSettings,
-  renderScanCanvas,
-  renderScannedPage,
+  PAPER_OPTIONS,
   saveSettings,
   SCAN_PRESETS,
+  type OutputFormat,
+  type OutputSettings,
+  type PaperKey,
   type PdfPageSpec,
   type ScanSettings,
 } from "./scan";
+import { renderPreviewCanvas } from "./paint";
+import { renderAllPages } from "./render-pool";
 import { loadDocument, SUPPORTED_INPUT_LABEL, type LoadedDocument } from "./readers";
 
 const PRESET_LABELS: Record<string, string> = {
@@ -45,32 +51,35 @@ const MODE_LABELS: Record<string, string> = {
   bw: "黑白",
 };
 
-const DPI_OPTIONS = [
-  { value: "96", label: "轻量 96 DPI" },
-  { value: "150", label: "标准 150 DPI" },
-  { value: "200", label: "高清 200 DPI" },
+const FORMAT_OPTIONS: Array<{ key: OutputFormat; label: string }> = [
+  { key: "pdf", label: "PDF 文档" },
+  { key: "png-zip", label: "PNG 图片包（ZIP）" },
+  { key: "jpeg-zip", label: "JPEG 图片包（ZIP）" },
 ];
 
 const ACCEPT_TYPES = ".pdf,image/*,.docx,.txt,.md,.markdown,.csv,.tsv,.json,.log,.text";
 const ZOOM_STEP = 1.25;
 const ZOOM_MIN = 25;
 const ZOOM_MAX = 400;
+const PREVIEW_DPI = 96;
+const PREVIEW_DEBOUNCE_MS = 150;
 
 function sliderValue(value: number | number[]): number {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function pdfFileName(documents: LoadedDocument[]): string {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  const source = (documents[0]?.name ?? "文档").replace(/\.[^.]+$/, "");
-  const merged = documents.length > 1 ? `_等${documents.length}份` : "";
-  return `扫描件${stamp}_${source}${merged}.pdf`;
+/** 输出文件主名：首文件名（多文件时“合并文档”）+ 用户后缀；后缀留空沿用原名。 */
+function outputBaseName(documents: LoadedDocument[], suffix: string): string {
+  const trimmed = suffix.trim();
+  const stem =
+    documents.length > 1
+      ? "合并文档"
+      : (documents[0]?.name ?? "文档").replace(/\.[^.]+$/, "");
+  return trimmed ? `${stem}${trimmed}` : stem;
 }
 
-function downloadPdf(pdf: Uint8Array<ArrayBuffer>, fileName: string): void {
-  const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
+function downloadBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName;
@@ -85,62 +94,93 @@ export default function DocScan() {
   const [documents, setDocuments] = useState<LoadedDocument[]>([]);
   const [settings, setSettings] = useState<ScanSettings>(saved.settings);
   const [presetKey, setPresetKey] = useState(saved.presetKey);
+  const [output, setOutput] = useState<OutputSettings>(saved.output);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const [currentPage, setCurrentPage] = useState(0);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [zoomCanvas, setZoomCanvas] = useState<HTMLCanvasElement | null>(null);
-  const previewRef = useRef<HTMLCanvasElement>(null);
+  const originalRef = useRef<HTMLCanvasElement>(null);
+  const scannedRef = useRef<HTMLCanvasElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const pages = useMemo(() => documents.flatMap((doc) => doc.pages), [documents]);
+  const hasText = useMemo(
+    () => pages.some((page) => (page.textItems?.length ?? 0) > 0),
+    [pages],
+  );
+  const isPdfFormat = output.format === "pdf";
 
   useEffect(() => {
-    saveSettings({ settings, presetKey });
-  }, [settings, presetKey]);
+    saveSettings({ settings, presetKey, output });
+  }, [settings, presetKey, output]);
 
   useEffect(() => {
-    const canvas = previewRef.current;
-    const page = pages[0];
-    if (!canvas || !page) return;
+    setCurrentPage((page) => Math.min(page, Math.max(0, pages.length - 1)));
+  }, [pages.length]);
+
+  // 原文与扫描效果并排预览：同一页、同一份渲染代码，保证所见即所得。
+  useEffect(() => {
+    const page = pages[currentPage];
+    const original = originalRef.current;
+    const scanned = scannedRef.current;
+    if (!page || !original || !scanned) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void renderScanCanvas(page, { ...settings, dpi: 72 }, 0)
-        .then((rendered) => {
+      void (async () => {
+        try {
+          const originalWidth = Math.min(
+            820,
+            Math.max(320, Math.round((page.widthPt * PREVIEW_DPI) / 72)),
+          );
+          const [source, rendered] = await Promise.all([
+            page.render(originalWidth),
+            renderPreviewCanvas(page, settings, currentPage, PREVIEW_DPI),
+          ]);
           if (cancelled) return;
-          canvas.width = rendered.width;
-          canvas.height = rendered.height;
-          canvas.getContext("2d")?.drawImage(rendered, 0, 0);
-        })
-        .catch(() => undefined);
-    }, 120);
+          original.width = source.width;
+          original.height = source.height;
+          original.getContext("2d")?.drawImage(source, 0, 0);
+          scanned.width = rendered.width;
+          scanned.height = rendered.height;
+          scanned.getContext("2d")?.drawImage(rendered, 0, 0);
+        } catch {
+          // 预览失败不打断界面；生成时同一错误会以 Toast 报出。
+        }
+      })();
+    }, PREVIEW_DEBOUNCE_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [pages, settings]);
+  }, [pages, settings, currentPage]);
 
+  // 放大查看：按输出 DPI 渲染当前页。
   useEffect(() => {
-    if (!zoomOpen || !zoomCanvas || !pages[0]) return;
+    const page = pages[currentPage];
+    if (!zoomOpen || !zoomCanvas || !page) return;
     let cancelled = false;
-    const dpi = Math.min(Math.max(settings.dpi, 150), 200);
-    void renderScanCanvas(pages[0], { ...settings, dpi }, 0)
-      .then((rendered) => {
-        if (cancelled) return;
-        zoomCanvas.width = rendered.width;
-        zoomCanvas.height = rendered.height;
-        zoomCanvas.getContext("2d")?.drawImage(rendered, 0, 0);
-      })
-      .catch(() => undefined);
+    const dpi = Math.min(300, Math.max(150, settings.dpi));
+    void renderPreviewCanvas(page, settings, currentPage, dpi).then((rendered) => {
+      if (cancelled) return;
+      zoomCanvas.width = rendered.width;
+      zoomCanvas.height = rendered.height;
+      zoomCanvas.getContext("2d")?.drawImage(rendered, 0, 0);
+    });
     return () => {
       cancelled = true;
     };
-  }, [zoomOpen, zoomCanvas, pages, settings]);
+  }, [zoomOpen, zoomCanvas, pages, settings, currentPage]);
 
   function update(patch: Partial<ScanSettings>) {
     setSettings((previous) => ({ ...previous, ...patch }));
     setPresetKey("custom");
+  }
+
+  function updateOutput(patch: Partial<OutputSettings>) {
+    setOutput((previous) => ({ ...previous, ...patch }));
   }
 
   async function addFiles(files: File[]) {
@@ -174,13 +214,58 @@ export default function DocScan() {
     setBusy(true);
     setProgress(0);
     try {
-      const specs: PdfPageSpec[] = [];
-      for (let index = 0; index < pages.length; index += 1) {
-        specs.push(await renderScannedPage(pages[index], settings, index));
-        setProgress(Math.round(((index + 1) / pages.length) * 100));
+      const base = outputBaseName(documents, output.suffix);
+      if (output.format === "pdf") {
+        const outputs = await renderAllPages(
+          pages,
+          settings,
+          "image/jpeg",
+          0.82,
+          ({ done, total }) => setProgress(Math.round((done / total) * 100)),
+        );
+        const specs: PdfPageSpec[] = outputs.map((result, index) => {
+          const geometry = computePageGeometry(pages[index], settings, index);
+          const text =
+            output.keepText && geometry.textMatrix && pages[index].textItems
+              ? pages[index].textItems!.map((item) => ({
+                  str: item.str,
+                  matrix: geometry.textMatrix!(item),
+                }))
+              : undefined;
+          return {
+            jpeg: result.bytes,
+            pixelWidth: result.widthPx,
+            pixelHeight: result.heightPx,
+            pageWidthPt: result.widthPt,
+            pageHeightPt: result.heightPt,
+            text: text && text.length > 0 ? text : undefined,
+          };
+        });
+        downloadBlob(
+          new Blob([buildPdf(specs, output.meta)], { type: "application/pdf" }),
+          `${base}.pdf`,
+        );
+        addToast({ title: `已生成 ${specs.length} 页扫描 PDF`, color: "success" });
+      } else {
+        const isPng = output.format === "png-zip";
+        const outputs = await renderAllPages(
+          pages,
+          settings,
+          isPng ? "image/png" : "image/jpeg",
+          0.9,
+          ({ done, total }) => setProgress(Math.round((done / total) * 100)),
+        );
+        // jszip 仅图片包输出需要，动态导入以缩小首屏包体。
+        const { default: JSZip } = await import("jszip");
+        const zip = new JSZip();
+        const extension = isPng ? "png" : "jpg";
+        outputs.forEach((result, index) => {
+          zip.file(`${base}-${String(index + 1).padStart(2, "0")}.${extension}`, result.bytes);
+        });
+        const blob = await zip.generateAsync({ type: "blob" });
+        downloadBlob(blob, `${base}.zip`);
+        addToast({ title: `已导出 ${outputs.length} 张扫描图片`, color: "success" });
       }
-      downloadPdf(buildPdf(specs), pdfFileName(documents));
-      addToast({ title: `已生成 ${specs.length} 页扫描件`, color: "success" });
     } catch (error) {
       addToast({
         title: "生成扫描件失败",
@@ -189,8 +274,13 @@ export default function DocScan() {
       });
     } finally {
       setBusy(false);
+      setProgress(0);
     }
   }
+
+  const generateLabel = isPdfFormat
+    ? `生成扫描 PDF（${pages.length} 页）`
+    : `导出扫描图片包（${pages.length} 张）`;
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -253,7 +343,7 @@ export default function DocScan() {
             <div>
               <p className="font-semibold text-foreground">待转换文档</p>
               <p className="text-xs text-default-500">
-                {documents.length} 个文件 · 共 {pages.length} 页，按添加顺序合并为一份 PDF
+                {documents.length} 个文件 · 共 {pages.length} 页，按添加顺序合并输出
               </p>
             </div>
             <Button size="sm" variant="light" color="danger" onPress={clearDocuments}>
@@ -321,16 +411,43 @@ export default function DocScan() {
               </Select>
             </div>
 
-            <Select
-              label="输出清晰度"
-              selectedKeys={[String(settings.dpi)]}
-              disallowEmptySelection
-              onSelectionChange={(keys) => update({ dpi: Number(Array.from(keys)[0]) })}
-            >
-              {DPI_OPTIONS.map((option) => (
-                <SelectItem key={option.value}>{option.label}</SelectItem>
-              ))}
-            </Select>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Select
+                label="纸张"
+                selectedKeys={[settings.paper]}
+                disallowEmptySelection
+                description="真实扫描仪总是输出统一纸型"
+                onSelectionChange={(keys) =>
+                  update({ paper: Array.from(keys)[0] as PaperKey })
+                }
+              >
+                {PAPER_OPTIONS.map((option) => (
+                  <SelectItem key={option.key}>{option.label}</SelectItem>
+                ))}
+              </Select>
+              <Select
+                label="输出格式"
+                selectedKeys={[output.format]}
+                disallowEmptySelection
+                onSelectionChange={(keys) =>
+                  updateOutput({ format: Array.from(keys)[0] as OutputFormat })
+                }
+              >
+                {FORMAT_OPTIONS.map((option) => (
+                  <SelectItem key={option.key}>{option.label}</SelectItem>
+                ))}
+              </Select>
+            </div>
+
+            <Slider
+              label={`输出清晰度 ${settings.dpi} DPI`}
+              minValue={72}
+              maxValue={300}
+              step={6}
+              showTooltip
+              value={settings.dpi}
+              onChange={(value) => update({ dpi: sliderValue(value) })}
+            />
 
             <Switch isSelected={settings.border} onValueChange={(value) => update({ border: value })}>
               添加扫描边框
@@ -404,6 +521,79 @@ export default function DocScan() {
                   />
                 </div>
               </AccordionItem>
+
+              <AccordionItem key="export" aria-label="导出选项" title="导出选项">
+                <div className="flex flex-col gap-5 pb-2">
+                  <Input
+                    size="sm"
+                    label="文件名后缀"
+                    labelPlacement="outside"
+                    placeholder="追加到原文件名末尾，留空沿用原名"
+                    value={output.suffix}
+                    onValueChange={(value) => updateOutput({ suffix: value })}
+                  />
+                  {isPdfFormat && (
+                    <>
+                      <div className="flex flex-col gap-1">
+                        <Switch
+                          isSelected={output.keepText}
+                          onValueChange={(value) => updateOutput({ keepText: value })}
+                          isDisabled={!hasText}
+                        >
+                          保留文字层
+                        </Switch>
+                        <p className="text-xs text-default-500">
+                          {hasText
+                            ? "把原文字层叠回输出 PDF，生成后仍可搜索、复制"
+                            : "当前文档没有可保留的文字层（图片输入）"}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <Input
+                          size="sm"
+                          label="标题"
+                          labelPlacement="outside"
+                          placeholder="PDF 元数据 · 标题"
+                          value={output.meta.title}
+                          onValueChange={(value) =>
+                            updateOutput({ meta: { ...output.meta, title: value } })
+                          }
+                        />
+                        <Input
+                          size="sm"
+                          label="作者"
+                          labelPlacement="outside"
+                          placeholder="PDF 元数据 · 作者"
+                          value={output.meta.author}
+                          onValueChange={(value) =>
+                            updateOutput({ meta: { ...output.meta, author: value } })
+                          }
+                        />
+                        <Input
+                          size="sm"
+                          label="主题"
+                          labelPlacement="outside"
+                          placeholder="PDF 元数据 · 主题"
+                          value={output.meta.subject}
+                          onValueChange={(value) =>
+                            updateOutput({ meta: { ...output.meta, subject: value } })
+                          }
+                        />
+                        <Input
+                          size="sm"
+                          label="关键词"
+                          labelPlacement="outside"
+                          placeholder="PDF 元数据 · 关键词"
+                          value={output.meta.keywords}
+                          onValueChange={(value) =>
+                            updateOutput({ meta: { ...output.meta, keywords: value } })
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              </AccordionItem>
             </Accordion>
 
             {busy && <Progress size="sm" color="primary" value={progress} showValueLabel />}
@@ -413,7 +603,7 @@ export default function DocScan() {
               isDisabled={pages.length === 0}
               onPress={() => void generate()}
             >
-              生成扫描 PDF（{pages.length} 页）
+              {generateLabel}
             </Button>
           </CardBody>
         </Card>
@@ -422,34 +612,73 @@ export default function DocScan() {
           <CardHeader className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="font-semibold text-foreground">效果预览</p>
-              <p className="text-xs text-default-500">显示第一页，点击可放大查看细节</p>
+              <p className="text-xs text-default-500">原文与扫描效果并排对比，点击扫描图可放大</p>
             </div>
             {pages.length > 0 && (
-              <Chip size="sm" color="primary" variant="flat">第 1 / {pages.length} 页</Chip>
+              <div className="flex items-center gap-1">
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="flat"
+                  aria-label="上一页"
+                  isDisabled={currentPage === 0}
+                  onPress={() => setCurrentPage((page) => Math.max(0, page - 1))}
+                >
+                  ←
+                </Button>
+                <Chip size="sm" color="primary" variant="flat">
+                  第 {currentPage + 1} / {pages.length} 页
+                </Chip>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="flat"
+                  aria-label="下一页"
+                  isDisabled={currentPage >= pages.length - 1}
+                  onPress={() => setCurrentPage((page) => Math.min(pages.length - 1, page + 1))}
+                >
+                  →
+                </Button>
+              </div>
             )}
           </CardHeader>
           <CardBody>
             {pages.length === 0 ? (
               <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 rounded-medium border border-dashed border-default-300 text-default-500">
                 <span className="text-3xl" aria-hidden>📄</span>
-                <p className="text-sm">添加文档后这里会显示扫描效果</p>
+                <p className="text-sm">添加文档后这里会并排显示原文与扫描效果</p>
               </div>
             ) : (
-              <button
-                type="button"
-                aria-label="放大扫描效果预览"
-                className="group flex w-full justify-center rounded-medium bg-default-100 p-3"
-                onClick={() => {
-                  setZoom(100);
-                  setZoomOpen(true);
-                }}
-              >
-                <canvas
-                  ref={previewRef}
-                  aria-hidden="true"
-                  className="max-h-[560px] w-auto max-w-full rounded-small shadow-medium transition-opacity group-hover:opacity-90"
-                />
-              </button>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-2">
+                  <p className="text-center text-xs font-medium text-default-500">原文</p>
+                  <div className="flex min-h-[220px] items-center justify-center rounded-medium bg-default-100 p-3">
+                    <canvas
+                      ref={originalRef}
+                      aria-label="原文预览"
+                      className="max-h-[360px] w-auto max-w-full rounded-small shadow-medium"
+                    />
+                  </div>
+                </div>
+                <div className="flex min-w-0 flex-col gap-2">
+                  <p className="text-center text-xs font-medium text-default-500">扫描效果</p>
+                  <button
+                    type="button"
+                    aria-label="放大扫描效果预览"
+                    className="group flex min-h-[220px] items-center justify-center rounded-medium bg-default-100 p-3"
+                    onClick={() => {
+                      setZoom(100);
+                      setZoomOpen(true);
+                    }}
+                  >
+                    <canvas
+                      ref={scannedRef}
+                      aria-hidden="true"
+                      className="max-h-[360px] w-auto max-w-full rounded-small shadow-medium transition-opacity group-hover:opacity-90"
+                    />
+                  </button>
+                </div>
+              </div>
             )}
           </CardBody>
         </Card>
@@ -460,7 +689,10 @@ export default function DocScan() {
           {(onClose) => (
             <>
               <ModalHeader className="flex flex-wrap items-center justify-between gap-3">
-                <span>扫描效果预览</span>
+                <span>
+                  扫描效果预览
+                  {pages.length > 0 ? ` · 第 ${currentPage + 1} / ${pages.length} 页` : ""}
+                </span>
                 <Chip size="sm" variant="flat">{zoom}%</Chip>
               </ModalHeader>
               <ModalBody className="overflow-auto bg-default-100 p-4">
