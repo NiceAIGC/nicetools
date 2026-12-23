@@ -15,8 +15,17 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请在 .env 配置管理员初始密码}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      DOC_SCAN_KEY: ${DOC_SCAN_KEY:-}
+      DOC_SCAN_KEY_FILE: ${DOC_SCAN_KEY_FILE:-/app/keys/doc-scan.key}
+      DOC_SCAN_USER_BYTES: ${DOC_SCAN_USER_BYTES:-}
+      DOC_SCAN_ASSET_BYTES: ${DOC_SCAN_ASSET_BYTES:-}
+      DOC_SCAN_MAX_SIGNATURES: ${DOC_SCAN_MAX_SIGNATURES:-}
+      DOC_SCAN_MAX_STAMPS: ${DOC_SCAN_MAX_STAMPS:-}
+      DOC_SCAN_MAX_IMAGES: ${DOC_SCAN_MAX_IMAGES:-}
+      DOC_SCAN_MAX_TEMPLATES: ${DOC_SCAN_MAX_TEMPLATES:-}
     volumes:
       - data:/app/data
+      - keys:/app/keys
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -38,3 +47,4 @@ services:
         max-file: "3"
 volumes:
   data:
+  keys:

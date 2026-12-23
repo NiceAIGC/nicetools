@@ -33,7 +33,7 @@ export default function ToolPage() {
   useEffect(() => {
     if (!hasTool || loading || error || !canUse) return;
     let live = true;
-    setGate(null);
+    if (!(id==='doc-scan' && gate?.id===id && gate.identity==='guest' && gate.status==='ok')) setGate(null);
     api<ToolAccess>(`/tools/${encodeURIComponent(id)}/access`).then(() => {
       if (live) setGate({ id, identity, status: "ok" });
     }).catch(e => {
@@ -43,7 +43,10 @@ export default function ToolPage() {
   }, [hasTool, id, identity, loading, error, canUse]);
 
   if (!component) return <NotFound />;
-  const status = gate?.id === id && gate.identity === identity ? gate.status : null;
+  // A sign-in in a second tab should not discard the guest's in-memory document.
+  // Keep it mounted but inaccessible until the new identity passes the same access check.
+  const pendingLogin = id==='doc-scan' && gate?.id===id && gate.identity==='guest' && identity!=='guest' && gate.status==='ok';
+  const status = gate?.id === id && (gate.identity === identity || pendingLogin) ? gate.status : null;
   if (error || status === "error") return <p role="alert" className="py-20 text-center text-sm text-default-500">加载失败，请稍后重试</p>;
   // 加载与校验中只转圈，不展示任何权限相关界面。
   if (loading || !tools || (canUse && status === null)) return <div className="flex justify-center py-24"><Spinner /></div>;
@@ -52,7 +55,7 @@ export default function ToolPage() {
   }
 
   const Component = tool.component;
-  return <div className="flex min-w-0 flex-col gap-6">
+  return <div className={pendingLogin?'hidden':'flex min-w-0 flex-col gap-6'}>
     <Breadcrumbs size="sm"><BreadcrumbItem onPress={() => navigate("/")}>全部工具</BreadcrumbItem><BreadcrumbItem onPress={() => navigate(`/?category=${encodeURIComponent(tool.category)}`)}>{tool.category}</BreadcrumbItem><BreadcrumbItem>{tool.name}</BreadcrumbItem></Breadcrumbs>
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="flex min-w-0 items-start gap-4"><div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-large bg-primary-50 text-3xl">{tool.emoji}</div><div className="min-w-0"><h1 className="text-2xl font-bold">{tool.name}</h1><p className="mt-1 text-sm leading-6 text-default-500">{tool.description}</p><div className="mt-3 flex flex-wrap gap-1.5">{tool.tags.map(tag => <Chip key={tag} size="sm" variant="bordered">{tag}</Chip>)}</div></div></div><Chip color="primary" variant="flat">{tool.category}</Chip></div>
     <Component />

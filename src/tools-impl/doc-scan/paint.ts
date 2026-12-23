@@ -1,5 +1,5 @@
-import type { RawPage } from "./readers";
-import { computePageGeometry, type PageGeometry, type ScanSettings } from "./scan";
+import type { Mark } from "./layers";
+import type { PageGeometry, ScanSettings } from "./scan";
 
 type AnyCanvas2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -12,6 +12,7 @@ export function paintScanPage(
   source: CanvasImageSource,
   geo: PageGeometry,
   settings: ScanSettings,
+  marks: Mark<CanvasImageSource>[],
 ): void {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, geo.outW, geo.outH);
@@ -33,7 +34,32 @@ export function paintScanPage(
   }
   ctx.restore();
 
-  applyPixelPass(ctx, geo, settings);
+  // The first pass goes through the scanner. Color and final-paper overlays stay in RGBA until compositing.
+  for (const stage of ["scan", "color", "after"] as const) {
+    for (const mark of marks) {
+      if (mark.stage === stage) paintMark(ctx, mark, settings);
+    }
+    if (stage === "scan") applyPixelPass(ctx, geo, settings);
+  }
+}
+
+// Live overlays share the export transform, but defer scanner effects until release.
+export function paintMark(
+  ctx: AnyCanvas2D,
+  mark: Mark<CanvasImageSource>,
+  settings?: ScanSettings,
+) {
+  ctx.save();
+  ctx.globalAlpha = mark.opacity;
+  if (mark.stage === "scan" && settings?.blur)
+    ctx.filter = `blur(${(settings.blur * settings.dpi) / 96}px)`;
+  for (const { x, y, w, h, angle } of mark.boxes) {
+    const c = Math.cos(angle),
+      s = Math.sin(angle);
+    ctx.setTransform(c, s, -s, c, x, y);
+    ctx.drawImage(mark.image, -w / 2, -h / 2, w, h);
+  }
+  ctx.restore();
 }
 
 /**
@@ -41,7 +67,11 @@ export function paintScanPage(
  * 与 CSS filter 等价（grayscale → brightness → contrast 顺序），保证和旧版观感一致；
  * 整页统一处理（含留白），更接近真实纸张老化。
  */
-function applyPixelPass(ctx: AnyCanvas2D, geo: PageGeometry, settings: ScanSettings): void {
+function applyPixelPass(
+  ctx: AnyCanvas2D,
+  geo: PageGeometry,
+  settings: ScanSettings,
+): void {
   const needsPass =
     settings.mode !== "color" ||
     settings.brightness !== 1 ||
@@ -113,23 +143,4 @@ export async function encodeCanvasToBytes(
     blob = await canvas.convertToBlob({ type: mime, quality });
   }
   return new Uint8Array(await blob.arrayBuffer());
-}
-
-/** 预览：主线程直接渲染一页，低 DPI 换取即时响应。 */
-export async function renderPreviewCanvas(
-  page: RawPage,
-  settings: ScanSettings,
-  pageIndex: number,
-  dpi: number,
-): Promise<HTMLCanvasElement> {
-  const scoped = { ...settings, dpi };
-  const geo = computePageGeometry(page, scoped, pageIndex);
-  const source = await page.render(geo.contentW);
-  const canvas = document.createElement("canvas");
-  canvas.width = geo.outW;
-  canvas.height = geo.outH;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("当前浏览器无法创建画布上下文");
-  paintScanPage(ctx, source, geo, scoped);
-  return canvas;
 }

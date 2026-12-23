@@ -39,6 +39,8 @@ type Deps struct {
 	DB      *gorm.DB
 	Service *service.Service
 	Config  config.Config
+	// SetBodyLimit 仅在 Register 时为特定方法和模块内相对路由调整请求上限（默认 1 MiB）。
+	SetBodyLimit func(method, route string, bytes int64)
 }
 
 // CurrentUser 返回当前登录用户；游客请求返回 nil。
