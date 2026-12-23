@@ -71,6 +71,7 @@ function regroupByHost(groups: DomainGroup[]): DomainGroup[] {
 }
 
 function groupMatches(group: DomainGroup, query: string, status: string, model: string): boolean {
+  // 后端在无数据时可能返回 null 数组（Go nil slice 序列化为 null），这里统一兜底。
   const models = group.models ?? [];
   const hosts = group.hosts ?? [];
   const channels = group.channels ?? [];
@@ -287,7 +288,7 @@ export default function ReportPage({ suites, onStats, onRetest }: { suites: Suit
                     <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold" title={title}>{title}</span>
                     {latest?.assessed ? <Chip size="sm" variant="flat" color={latest.quality?.limitation ? "warning" : gradeColor(latest.grade)} className="h-5 text-[10px]">{latest.grade} · {latest.quality?.scope || "本次测试"}</Chip> : null}
                   </div>
-                  <p className="mt-1 truncate text-xs text-default-500">{group.models.join(" / ") || "—"}</p>
+                  <p className="mt-1 truncate text-xs text-default-500">{(group.models ?? []).join(" / ") || "—"}</p>
                   <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-default-400">
                     <span>{group.run_count} 个任务</span>
                     <span>{displayTime(latest?.created_at || "")}</span>
@@ -318,7 +319,7 @@ export default function ReportPage({ suites, onStats, onRetest }: { suites: Suit
                     )}
                   </div>
                   <p className="mt-1 text-xs text-default-400">
-                    {selectedGroup.models.join(" / ")} · {selectedGroup.run_count} 个任务 · 最近 {displayTime(selectedGroup.latest?.created_at || "")}
+                    {(selectedGroup.models ?? []).join(" / ")} · {selectedGroup.run_count} 个任务 · 最近 {displayTime(selectedGroup.latest?.created_at || "")}
                     {selectedGroup.latest?.id ? ` · ${selectedGroup.latest.id}` : ""}
                   </p>
                 </div>
