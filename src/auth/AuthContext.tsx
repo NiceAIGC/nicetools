@@ -19,16 +19,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const flight = useRef<Promise<void> | null>(null);
+  const lastSession = useRef<Session | null>(null);
   const refresh = useCallback((): Promise<void> => {
     if (flight.current) return flight.current;
     const pending = (async () => {
+      let value: Session | undefined;
       try {
-        const value = await api<Session>("/session");
+        value = await api<Session>("/session");
         const access = await api<ToolAccess[]>("/tools");
+        lastSession.current = value;
         setSession(value);
         setTools(access);
         setError("");
       } catch (e) {
+        // Keep a previously authorized local document mounted during a network outage.
+        // Never carry the old identity forward after receiving a different session.
+        if (lastSession.current && e instanceof TypeError && window.location.pathname === '/tools/doc-scan' &&
+            (!value || value.user?.id === lastSession.current.user?.id)) return;
+        lastSession.current = null;
         setSession(null);
         setTools(null);
         setError(e instanceof Error ? e.message : "无法连接服务");

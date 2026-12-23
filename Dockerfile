@@ -28,14 +28,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 nicetools \
     && useradd --uid 10001 --gid nicetools --no-create-home nicetools \
-    && mkdir -p /app/data && chown nicetools:nicetools /app/data
+    && mkdir -p /app/data /app/keys && chmod 700 /app/keys \
+    && chown nicetools:nicetools /app/data /app/keys
 WORKDIR /app
 COPY --from=backend /nicetools /app/nicetools
 COPY --from=frontend /build/dist /app/dist
 COPY src/tools/catalog.json /app/catalog.json
 ENV TZ=Asia/Shanghai PORT=8080 DB_PATH=/app/data/nicetools.db STATIC_DIR=/app/dist TOOL_CATALOG=/app/catalog.json GIN_MODE=release
+ENV DOC_SCAN_KEY_FILE=/app/keys/doc-scan.key
 USER nicetools
 EXPOSE 8080
-VOLUME ["/app/data"]
+VOLUME ["/app/data", "/app/keys"]
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=6 CMD ["/app/nicetools", "healthcheck"]
 ENTRYPOINT ["/app/nicetools"]

@@ -17,8 +17,17 @@ services:
       KIMI_OFFICIAL_API_KEY: ${KIMI_OFFICIAL_API_KEY:-}
       KIMI_OFFICIAL_KEY_ENCRYPTION: ${KIMI_OFFICIAL_KEY_ENCRYPTION:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      DOC_SCAN_KEY: ${DOC_SCAN_KEY:-}
+      DOC_SCAN_KEY_FILE: ${DOC_SCAN_KEY_FILE:-/app/keys/doc-scan.key}
+      DOC_SCAN_USER_BYTES: ${DOC_SCAN_USER_BYTES:-}
+      DOC_SCAN_ASSET_BYTES: ${DOC_SCAN_ASSET_BYTES:-}
+      DOC_SCAN_MAX_SIGNATURES: ${DOC_SCAN_MAX_SIGNATURES:-}
+      DOC_SCAN_MAX_STAMPS: ${DOC_SCAN_MAX_STAMPS:-}
+      DOC_SCAN_MAX_IMAGES: ${DOC_SCAN_MAX_IMAGES:-}
+      DOC_SCAN_MAX_TEMPLATES: ${DOC_SCAN_MAX_TEMPLATES:-}
     volumes:
       - data:/app/data
+      - keys:/app/keys
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -40,3 +49,4 @@ services:
         max-file: "3"
 volumes:
   data:
+  keys:

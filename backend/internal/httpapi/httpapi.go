@@ -29,11 +29,13 @@ type API struct {
 	deps       module.Deps
 	modules    []module.Module
 	assets     map[string][]string
+	bodyLimits map[bodyRoute]int64
 	staticRoot string
 	initErr    error
 	mu         sync.Mutex
 	attempts   map[string]attempt
 }
+type bodyRoute struct{ method, path string }
 type attempt struct {
 	count   int
 	expires time.Time
@@ -114,12 +116,17 @@ func (a *API) Run() *gin.Engine {
 	write.POST("/tools/:id/reset", a.resetToolMeta)
 	// 工具后端模块：read 带「可见且可用」策略判定，write 再加 CSRF 校验；
 	// pub 免鉴权（模块须自行用 token 保护，供外部系统拉取）。
+	a.bodyLimits = make(map[bodyRoute]int64)
 	for _, m := range a.modules {
 		base := "/api/tools/" + m.ID()
 		read := r.Group(base, a.requireToolUse(m.ID()))
 		write := read.Group("", a.csrf)
 		pub := r.Group(base + "/pub")
-		m.Register(read, write, pub, a.deps)
+		deps := a.deps
+		deps.SetBodyLimit = func(method, route string, bytes int64) {
+			a.bodyLimits[bodyRoute{method, base + route}] = bytes
+		}
+		m.Register(read, write, pub, deps)
 	}
 	r.NoRoute(a.static)
 	return r
@@ -131,7 +138,11 @@ func (a *API) headers(c *gin.Context) {
 	if strings.HasPrefix(c.Request.URL.Path, "/api") {
 		c.Header("Cache-Control", "no-store")
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	limit := a.bodyLimits[bodyRoute{c.Request.Method, c.FullPath()}]
+	if limit <= 0 {
+		limit = 1 << 20
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	if a.initErr != nil {
 		c.AbortWithStatusJSON(503, gin.H{"error": "前端构建未就绪"})
 		return

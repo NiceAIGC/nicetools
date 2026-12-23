@@ -290,7 +290,7 @@ export interface PageGeometry {
   /** 旋转后的内容整体缩放进输出画布，模拟真实扫描仪的轻微留边。 */
   fitScale: number;
   /** 把一条文字映射为输出 PDF 页面文字矩阵（Tm）；无文字层时为 null。 */
-  textMatrix: ((item: PageTextItemLike) => number[]) | null;
+  textMatrix: ((item: PageTextItemLike) => Mat) | null;
 }
 
 /**
@@ -345,7 +345,8 @@ export function computePageGeometry(
       mul(matScale(fitScale), mul(matRotate(angleRad), matAffine(-contentW / 2, -contentH / 2))),
     );
     const mOutputPt: Mat = [s3, 0, 0, -s3, 0, outH * s3];
-    textMatrix = (item) => mul(mOutputPt, mul(mGeo, mul(mContentPx, item.transform as Mat))).map(Number);
+    const pageMatrix = mul(mOutputPt, mul(mGeo, mContentPx));
+    textMatrix = (item) => mul(pageMatrix, item.transform as Mat);
   }
 
   return {
@@ -360,31 +361,6 @@ export function computePageGeometry(
     textMatrix,
   };
 }
-
-export interface PdfTextOp {
-  str: string;
-  /** 输出页面文字矩阵（Tm 六元组）。 */
-  matrix: readonly number[];
-}
-
-export interface PdfPageSpec {
-  jpeg: Uint8Array;
-  pixelWidth: number;
-  pixelHeight: number;
-  pageWidthPt: number;
-  pageHeightPt: number;
-  /** 不可见文字层：生成后可搜索、可复制。 */
-  text?: readonly PdfTextOp[];
-}
-
-export interface PdfMeta {
-  title?: string;
-  author?: string;
-  subject?: string;
-  keywords?: string;
-}
-
-type PdfBody = string | Uint8Array;
 
 function utf16be(ch: string): string {
   const code = ch.codePointAt(0) ?? 0;
@@ -440,122 +416,103 @@ function toUnicodeCMap(codeMap: Map<string, number>): string {
   return lines.join("\n");
 }
 
-/** 极简 PDF 写入器：每页一张 DCTDecode JPEG，可选 /Info 元数据与不可见文字层。 */
-export function buildPdf(pages: PdfPageSpec[], meta: PdfMeta = {}): Uint8Array<ArrayBuffer> {
-  const encoder = new TextEncoder();
-
-  // 跨页共享文字编码表：字符 → Identity-H 两字节编码。
+/** 按渲染完成顺序写入对象；/Kids 和 xref 以原页码索引，不必缓存整本文字或拼接整本字节数组。 */
+export function createPdfWriter(pageCount: number, meta: PdfMetaInput) {
+  const parts: BlobPart[] = [];
+  const offsets: number[] = [0];
   const codeMap = new Map<string, number>();
-  let nextCode = 1;
-  for (const page of pages) {
-    for (const op of page.text ?? []) {
-      for (const ch of op.str) {
-        if (!codeMap.has(ch) && nextCode <= 0xffff) codeMap.set(ch, nextCode++);
-      }
-    }
-  }
-  const hasText = codeMap.size > 0;
-
-  const bodies: PdfBody[] = [];
-  const add = (body: PdfBody): number => {
-    bodies.push(body);
-    return bodies.length;
-  };
-
-  const pageIds = pages.map((_, index) => 4 + index * 3);
-  const fontId = 4 + pages.length * 3;
+  const fontId = 4 + pageCount * 3;
   const cmapId = fontId + 1;
-
-  add(`1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
-  const kids = pageIds.map((id) => `${id} 0 R`).join(" ");
-  add(`2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>\nendobj\n`);
-
-  const infoPairs = [
-    "/Producer (nicetools doc-scan)",
-    `/CreationDate (${creationDate()})`,
-  ];
-  if (meta.title?.trim()) infoPairs.push(`/Title ${pdfHexString(meta.title.trim())}`);
-  if (meta.author?.trim()) infoPairs.push(`/Author ${pdfHexString(meta.author.trim())}`);
-  if (meta.subject?.trim()) infoPairs.push(`/Subject ${pdfHexString(meta.subject.trim())}`);
-  if (meta.keywords?.trim()) infoPairs.push(`/Keywords ${pdfHexString(meta.keywords.trim())}`);
-  add(`3 0 obj\n<< ${infoPairs.join(" ")} >>\nendobj\n`);
-
-  pages.forEach((page, index) => {
-    const pageId = pageIds[index];
-    const contentId = pageId + 1;
-    const imageId = pageId + 2;
-    const fontPart = hasText ? `/Font << /F1 ${fontId} 0 R >> ` : "";
-    add(
-      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.pageWidthPt.toFixed(2)} ${page.pageHeightPt.toFixed(2)}] /Resources << ${fontPart}/XObject << /Im${index} ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,
-    );
-
-    const ops: string[] = [
-      `q ${page.pageWidthPt.toFixed(2)} 0 0 ${page.pageHeightPt.toFixed(2)} 0 0 cm /Im${index} Do Q`,
-    ];
-    if (page.text?.length) {
-      ops.push("BT 3 Tr /F1 1 Tf");
-      for (const op of page.text) {
-        let hex = "";
-        for (const ch of op.str) {
-          const code = codeMap.get(ch);
-          if (code !== undefined) hex += code.toString(16).padStart(4, "0");
-        }
-        if (!hex) continue;
-        const tm = op.matrix.map((value) => value.toFixed(4)).join(" ");
-        ops.push(`${tm} Tm <${hex}> Tj`);
-      }
-      ops.push("ET");
-    }
-    const streamData = `${ops.join("\n")}\n`;
-    add(
-      `${contentId} 0 obj\n<< /Length ${encoder.encode(streamData).length} >>\nstream\n${streamData}endstream\nendobj\n`,
-    );
-
-    const header = `${imageId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${page.pixelWidth} /Height ${page.pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpeg.length} >>\nstream\n`;
-    const tail = "\nendstream\nendobj\n";
-    const image = new Uint8Array(header.length + page.jpeg.length + tail.length);
-    image.set(encoder.encode(header), 0);
-    image.set(page.jpeg, header.length);
-    image.set(encoder.encode(tail), header.length + page.jpeg.length);
-    add(image);
-  });
-
-  if (hasText) {
-    add(
-      `${fontId} 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /Identity-H /DescendantFonts [ << /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 5 >> /DW 1000 >> ] /ToUnicode ${cmapId} 0 R >>\nendobj\n`,
-    );
-    const cmap = toUnicodeCMap(codeMap);
-    add(`${cmapId} 0 obj\n<< /Length ${encoder.encode(cmap).length} >>\nstream\n${cmap}\nendstream\nendobj\n`);
-  }
-
-  const chunks: Uint8Array[] = [];
   let length = 0;
-  const offsets: number[] = [];
-  const push = (chunk: PdfBody) => {
-    const bytes = typeof chunk === "string" ? encoder.encode(chunk) : chunk;
-    chunks.push(bytes);
-    length += bytes.length;
-  };
+
+  // 元数据与文字均写成十六进制，所有 PDF 语法字符串都是 ASCII，字符数即字节数。
+  function push(part: string | Blob | Uint8Array<ArrayBuffer>) {
+    parts.push(part);
+    length += part instanceof Blob ? part.size : part.length;
+  }
+  function object(id: number, body: string) {
+    offsets[id] = length;
+    push(`${id} 0 obj\n${body}`);
+  }
 
   push("%PDF-1.4\n%");
   push(new Uint8Array([0xe2, 0xe3, 0xcf, 0xd3]));
   push("\n");
-  bodies.forEach((body) => {
-    offsets.push(length);
-    push(body);
-  });
+  object(1, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  const kids = Array.from({ length: pageCount }, (_, i) => `${4 + i * 3} 0 R`).join(" ");
+  object(2, `<< /Type /Pages /Kids [${kids}] /Count ${pageCount} >>\nendobj\n`);
+  const info = ["/Producer (nicetools doc-scan)", `/CreationDate (${creationDate()})`];
+  if (meta.title.trim()) info.push(`/Title ${pdfHexString(meta.title.trim())}`);
+  if (meta.author.trim()) info.push(`/Author ${pdfHexString(meta.author.trim())}`);
+  if (meta.subject.trim()) info.push(`/Subject ${pdfHexString(meta.subject.trim())}`);
+  if (meta.keywords.trim()) info.push(`/Keywords ${pdfHexString(meta.keywords.trim())}`);
+  object(3, `<< ${info.join(" ")} >>\nendobj\n`);
 
-  const xrefOffset = length;
-  const size = offsets.length + 1;
-  push(`xref\n0 ${size}\n0000000000 65535 f \n`);
-  offsets.forEach((offset) => push(`${String(offset).padStart(10, "0")} 00000 n \n`));
-  push(`trailer\n<< /Size ${size} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+  function addPage(
+    index: number,
+    geo: PageGeometry,
+    jpeg: Blob | Uint8Array<ArrayBuffer>,
+    text?: readonly PageTextItemLike[],
+  ) {
+    const pageId = 4 + index * 3;
+    const contentId = pageId + 1;
+    const imageId = pageId + 2;
+    const w = geo.outPtW.toFixed(2);
+    const h = geo.outPtH.toFixed(2);
+    const ops = [`q ${w} 0 0 ${h} 0 0 cm /Im${index} Do Q`];
+    let font = "";
+    if (text?.length && geo.textMatrix) {
+      font = `/Font << /F1 ${fontId} 0 R >> `;
+      ops.push("BT 3 Tr /F1 1 Tf");
+      for (const item of text) {
+        let hex = "";
+        for (const ch of item.str) {
+          let code = codeMap.get(ch);
+          if (code === undefined && codeMap.size < 0xffff) {
+            code = codeMap.size + 1;
+            codeMap.set(ch, code);
+          }
+          if (code !== undefined) hex += code.toString(16).padStart(4, "0");
+        }
+        if (!hex) continue;
+        const tm = geo.textMatrix(item).map((v) => v.toFixed(4)).join(" ");
+        ops.push(`${tm} Tm <${hex}> Tj`);
+      }
+      ops.push("ET");
+    }
+    object(
+      pageId,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << ${font}/XObject << /Im${index} ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,
+    );
+    const data = `${ops.join("\n")}\n`;
+    object(contentId, `<< /Length ${data.length} >>\nstream\n${data}endstream\nendobj\n`);
+    const size = jpeg instanceof Blob ? jpeg.size : jpeg.byteLength;
+    object(
+      imageId,
+      `<< /Type /XObject /Subtype /Image /Width ${geo.outW} /Height ${geo.outH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${size} >>\nstream\n`,
+    );
+    push(jpeg);
+    push("\nendstream\nendobj\n");
+  }
 
-  const pdf = new Uint8Array(length);
-  let cursor = 0;
-  chunks.forEach((chunk) => {
-    pdf.set(chunk, cursor);
-    cursor += chunk.length;
-  });
-  return pdf;
+  function finish() {
+    if (codeMap.size) {
+      object(
+        fontId,
+        `<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /Identity-H /DescendantFonts [ << /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 5 >> /DW 1000 >> ] /ToUnicode ${cmapId} 0 R >>\nendobj\n`,
+      );
+      const cmap = toUnicodeCMap(codeMap);
+      object(cmapId, `<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream\nendobj\n`);
+    }
+    const xref = length;
+    const size = offsets.length;
+    push(`xref\n0 ${size}\n0000000000 65535 f \n`);
+    for (let i = 1; i < size; i++) {
+      push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
+    }
+    push(`trailer\n<< /Size ${size} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(parts, { type: "application/pdf" });
+  }
+
+  return { addPage, finish };
 }
