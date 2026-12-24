@@ -28,7 +28,9 @@ func current(tx *gorm.DB, userID uint, id, version uint64) (asset, error) {
 	return a, nil
 }
 
-func conflict() error { return service.Problem(409, "素材已更新，请重新加载或另存为新素材") }
+func conflict() error {
+	return service.Problem(409, "素材已更新，请重新加载或另存为新素材")
+}
 
 func changed(result *gorm.DB) error {
 	if result.Error != nil {
@@ -96,11 +98,13 @@ func (m *Module) prepare(userID uint, id uint64, in *input) (asset, error) {
 		}
 		id = (binary.LittleEndian.Uint64(b[:]) >> 12) + 1
 	}
-	a = asset{ID: id, UserID: userID, Kind: in.Kind, Version: in.Version + 1, Size: size, KeyID: m.vault.keyID}
-	a.Metadata = m.vault.cipher.Seal(nil, nil, meta, a.aad("metadata"))
-	a.Content = m.vault.cipher.Seal(nil, nil, body, a.aad("content"))
+	a = asset{ID: id, UserID: userID, Kind: in.Kind, Version: in.Version + 1, Size: size, KeyID: m.vault.KeyID()}
+	a.Metadata = m.vault.Seal(meta, a.aad("metadata"))
+	a.Content = m.vault.Seal(body, a.aad("content"))
 	// 空预览也加密，以区分纯文字模板和尚未生成预览的旧记录。
-	a.Thumbnail = m.vault.cipher.Seal(binary.LittleEndian.AppendUint64(nil, a.Version), nil, thumbnail, a.aad("thumbnail"))
+	plainThumbnail := binary.LittleEndian.AppendUint64(nil, a.Version)
+	plainThumbnail = append(plainThumbnail, thumbnail...)
+	a.Thumbnail = m.vault.Seal(plainThumbnail, a.aad("thumbnail"))
 	return a, nil
 }
 

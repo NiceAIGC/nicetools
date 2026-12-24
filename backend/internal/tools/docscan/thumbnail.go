@@ -88,7 +88,7 @@ func (m *Module) thumbnail(c *gin.Context) {
 	var data []byte
 	var err error
 	if len(a.Thumbnail) >= 8 && binary.LittleEndian.Uint64(a.Thumbnail) == a.Version {
-		data, err = m.vault.cipher.Open(nil, nil, a.Thumbnail[8:], a.aad("thumbnail"))
+		data, err = m.vault.Open(a.Thumbnail[8:], a.aad("thumbnail"))
 	} else {
 		// Rows written by the previous version have no preview, or retain an older one after rollback.
 		var legacy asset
@@ -113,9 +113,11 @@ func (m *Module) thumbnail(c *gin.Context) {
 
 func (m *Module) legacyThumbnail(a *asset) ([]byte, error) {
 	var body struct {
-		Graphic *struct{ PNG string `json:"png"` } `json:"graphic"`
+		Graphic *struct {
+			PNG string `json:"png"`
+		} `json:"graphic"`
 	}
-	if err := m.vault.decode(a.Content, a.aad("content"), &body); err != nil || body.Graphic == nil {
+	if err := m.vault.Decode(a.Content, a.aad("content"), &body); err != nil || body.Graphic == nil {
 		return nil, err
 	}
 	encoded := strings.TrimPrefix(body.Graphic.PNG, pngPrefix)

@@ -36,6 +36,7 @@ import PolicyEditor from "../components/admin/PolicyEditor";
 import ToolMetaEditor, { type ToolMetaBody } from "../components/admin/ToolMetaEditor";
 import CategoryEditor, { type CategoryBody } from "../components/admin/CategoryEditor";
 import AdmissionConfig from "../components/admin/AdmissionConfig";
+import CloudNotesAdmin from "../components/admin/CloudNotesAdmin";
 
 type Editor =
   | { kind: "user"; user: User | null }
@@ -51,13 +52,14 @@ const sections: Record<string, { title: string; description: string }> = {
   groups: { title: "用户组", description: "按团队或使用场景组织账号，统一分配工具权限。" },
   tools: { title: "工具管理", description: "自定义工具名称、Logo、说明、分类、标签，并配置访问权限。" },
   categories: { title: "工具分类", description: "维护首页分类的名称、说明与展示顺序。" },
-  admission: { title: "准入配置", description: "大模型准入测试的用例级别与默认执行方式，永久生效。" },
+  "tool-configs": { title: "工具配置", description: "集中管理各工具专属的后台参数与运行统计，避免一级栏目随工具数量膨胀。" },
   audit: { title: "审计记录", description: "查看最新 200 条账号、权限与登录操作。" },
 };
 
 export default function Admin() {
   const { session, refresh } = useAuth();
   const [tab, setTab] = useState("users");
+  const [configTab, setConfigTab] = useState("admission");
   const [users, setUsers] = useState<User[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -357,10 +359,29 @@ export default function Admin() {
           </div>
         </Tab>
 
-        <Tab key="admission" title={<div className="text-left">准入配置</div>}>
+        <Tab key="tool-configs" title={<div className="text-left">工具配置</div>}>
           <div className="flex min-w-0 flex-col gap-5">
             {panelHeader}
-            <AdmissionConfig />
+            <Tabs
+              aria-label="工具配置分类"
+              selectedKey={configTab}
+              onSelectionChange={(key) => setConfigTab(String(key))}
+              variant="underlined"
+              color="primary"
+              classNames={{
+                base: "w-full min-w-0",
+                tabList: "w-full justify-start gap-1 overflow-x-auto border-b border-default-200 p-0",
+                tab: "h-10 px-3",
+                panel: "min-w-0 p-0 pt-4",
+              }}
+            >
+              <Tab key="admission" title="大模型准入测试">
+                <AdmissionConfig />
+              </Tab>
+              <Tab key="cloud-notes" title="云便签与剪切板">
+                <CloudNotesAdmin />
+              </Tab>
+            </Tabs>
           </div>
         </Tab>
         <Tab key="audit" title={<div className="text-left">审计记录</div>}>

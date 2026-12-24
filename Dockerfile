@@ -36,6 +36,7 @@ COPY --from=frontend /build/dist /app/dist
 COPY src/tools/catalog.json /app/catalog.json
 ENV TZ=Asia/Shanghai PORT=8080 DB_PATH=/app/data/nicetools.db STATIC_DIR=/app/dist TOOL_CATALOG=/app/catalog.json GIN_MODE=release
 ENV DOC_SCAN_KEY_FILE=/app/keys/doc-scan.key
+ENV CLOUD_NOTES_KEY_FILE=/app/keys/cloud-notes.key
 USER nicetools
 EXPOSE 8080
 VOLUME ["/app/data", "/app/keys"]

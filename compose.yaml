@@ -25,6 +25,8 @@ services:
       DOC_SCAN_MAX_STAMPS: ${DOC_SCAN_MAX_STAMPS:-}
       DOC_SCAN_MAX_IMAGES: ${DOC_SCAN_MAX_IMAGES:-}
       DOC_SCAN_MAX_TEMPLATES: ${DOC_SCAN_MAX_TEMPLATES:-}
+      CLOUD_NOTES_KEY: ${CLOUD_NOTES_KEY:-}
+      CLOUD_NOTES_KEY_FILE: ${CLOUD_NOTES_KEY_FILE:-/app/keys/cloud-notes.key}
     volumes:
       - data:/app/data
       - keys:/app/keys

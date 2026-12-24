@@ -85,7 +85,7 @@ func TestEncryptedStorageAndKeyRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var body content
-	if err := reopened.decode(a.Content, a.aad("content"), &body); err != nil || body.Template["text"] != in.Template["text"] {
+	if err := reopened.Decode(a.Content, a.aad("content"), &body); err != nil || body.Template["text"] != in.Template["text"] {
 		t.Fatalf("restart lost saved content: %v", err)
 	}
 	foreign := a
@@ -95,7 +95,7 @@ func TestEncryptedStorageAndKeyRecovery(t *testing.T) {
 	other := a
 	other.ID++
 	for _, aad := range [][]byte{foreign.aad("content"), stale.aad("content"), other.aad("content"), a.aad("metadata")} {
-		if err := reopened.decode(a.Content, aad, &body); err == nil {
+		if err := reopened.Decode(a.Content, aad, &body); err == nil {
 			t.Fatal("accepted substituted ciphertext")
 		}
 	}

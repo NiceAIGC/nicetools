@@ -27,7 +27,7 @@ func (m *Module) list(c *gin.Context) {
 	for i := range rows {
 		a := &rows[i]
 		var meta metadata
-		if err := m.vault.decode(a.Metadata, a.aad("metadata"), &meta); err != nil {
+		if err := m.vault.Decode(a.Metadata, a.aad("metadata"), &meta); err != nil {
 			module.Fail(c, err)
 			return
 		}
@@ -61,12 +61,12 @@ func (m *Module) get(c *gin.Context) {
 		return
 	}
 	var meta metadata
-	if err := m.vault.decode(a.Metadata, a.aad("metadata"), &meta); err != nil {
+	if err := m.vault.Decode(a.Metadata, a.aad("metadata"), &meta); err != nil {
 		module.Fail(c, err)
 		return
 	}
 	out := detail{summary: a.summary(meta)}
-	if err := m.vault.decode(a.Content, a.aad("content"), &out.content); err != nil {
+	if err := m.vault.Decode(a.Content, a.aad("content"), &out.content); err != nil {
 		module.Fail(c, err)
 		return
 	}
