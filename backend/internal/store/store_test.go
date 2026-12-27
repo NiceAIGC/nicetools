@@ -1,0 +1,35 @@
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"nicetools/backend/internal/config"
+	"nicetools/backend/internal/model"
+)
+
+func TestInitiallyPublicSvgPreview(t *testing.T) {
+	root := t.TempDir()
+	catalog := filepath.Join(root, "catalog.json")
+	data := []byte(`[{"id":"svg-preview","name":"SVG","description":"d","emoji":"x","category":"图片工具","tags":["SVG"]}]`)
+	if err := os.WriteFile(catalog, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{DBPath: filepath.Join(root, "db.sqlite"), CatalogPath: catalog}
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Sync(catalog, "admin", "CorrectHorseBattery12!"); err != nil {
+		t.Fatal(err)
+	}
+	var tool model.Tool
+	if err := db.DB.First(&tool, "id = ?", "svg-preview").Error; err != nil {
+		t.Fatal(err)
+	}
+	if !tool.Enabled || !tool.GuestVisible || !tool.GuestUse || !tool.MemberVisible || !tool.MemberUse {
+		t.Fatalf("svg-preview should default to all permissions: enabled=%v guest_visible=%v guest_use=%v member_visible=%v member_use=%v", tool.Enabled, tool.GuestVisible, tool.GuestUse, tool.MemberVisible, tool.MemberUse)
+	}
+}
