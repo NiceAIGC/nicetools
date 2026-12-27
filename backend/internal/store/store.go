@@ -51,6 +51,7 @@ var initiallyPublic = map[string]bool{
 	"photo-watermark": true, "alarm-clock": true, "llm-connectivity": true,
 	"llm-cost": true, "prompt-cache-probe": true, "json-value-extractor": true, "text-delimiter": true,
 	"doc-scan": true, "cloud-notes": true, "svg-preview": true,
+	"two-factor": true, "data-masking": true, "text-diff": true, "js-encrypt": true,
 }
 
 // EnsureCategory 按名称取或建分类，供种子同步与恢复默认共用。

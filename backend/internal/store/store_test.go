@@ -9,10 +9,16 @@ import (
 	"nicetools/backend/internal/model"
 )
 
-func TestInitiallyPublicSvgPreview(t *testing.T) {
+func TestInitiallyPublicFrontendTools(t *testing.T) {
 	root := t.TempDir()
 	catalog := filepath.Join(root, "catalog.json")
-	data := []byte(`[{"id":"svg-preview","name":"SVG","description":"d","emoji":"x","category":"图片工具","tags":["SVG"]}]`)
+	data := []byte(`[
+		{"id":"svg-preview","name":"SVG","description":"d","emoji":"x","category":"图片工具","tags":["SVG"]},
+		{"id":"two-factor","name":"2FA","description":"d","emoji":"x","category":"安全工具","tags":["2FA"]},
+		{"id":"data-masking","name":"Mask","description":"d","emoji":"x","category":"安全工具","tags":["脱敏"]},
+		{"id":"text-diff","name":"Diff","description":"d","emoji":"x","category":"文本工具","tags":["Diff"]},
+		{"id":"js-encrypt","name":"JS","description":"d","emoji":"x","category":"安全工具","tags":["JS"]}
+	]`)
 	if err := os.WriteFile(catalog, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -25,11 +31,13 @@ func TestInitiallyPublicSvgPreview(t *testing.T) {
 	if err := db.Sync(catalog, "admin", "CorrectHorseBattery12!"); err != nil {
 		t.Fatal(err)
 	}
-	var tool model.Tool
-	if err := db.DB.First(&tool, "id = ?", "svg-preview").Error; err != nil {
-		t.Fatal(err)
-	}
-	if !tool.Enabled || !tool.GuestVisible || !tool.GuestUse || !tool.MemberVisible || !tool.MemberUse {
-		t.Fatalf("svg-preview should default to all permissions: enabled=%v guest_visible=%v guest_use=%v member_visible=%v member_use=%v", tool.Enabled, tool.GuestVisible, tool.GuestUse, tool.MemberVisible, tool.MemberUse)
+	for _, id := range []string{"svg-preview", "two-factor", "data-masking", "text-diff", "js-encrypt"} {
+		var tool model.Tool
+		if err := db.DB.First(&tool, "id = ?", id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !tool.Enabled || !tool.GuestVisible || !tool.GuestUse || !tool.MemberVisible || !tool.MemberUse {
+			t.Fatalf("%s should default to all permissions: enabled=%v guest_visible=%v guest_use=%v member_visible=%v member_use=%v", id, tool.Enabled, tool.GuestVisible, tool.GuestUse, tool.MemberVisible, tool.MemberUse)
+		}
 	}
 }
