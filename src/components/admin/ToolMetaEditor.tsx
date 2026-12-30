@@ -13,6 +13,7 @@ import {
   Textarea,
 } from "@heroui/react";
 import type { Category, ToolPolicy } from "../../api/client";
+import ToolIcon from "../ToolIcon";
 
 export interface ToolMetaBody {
   name: string;
@@ -35,7 +36,6 @@ interface Props {
 
 export default function ToolMetaEditor({ tool, categories, busy, error, onClose, onSave, onReset }: Props) {
   const [name, setName] = useState(tool.name);
-  const [emoji, setEmoji] = useState(tool.emoji);
   const [description, setDescription] = useState(tool.description);
   const [tags, setTags] = useState<string[]>(tool.tags);
   const [tagInput, setTagInput] = useState("");
@@ -69,7 +69,7 @@ export default function ToolMetaEditor({ tool, categories, busy, error, onClose,
     const selected = Number(categoryId);
     const body: ToolMetaBody = {
       name: name.trim(),
-      emoji: emoji.trim(),
+      emoji: tool.emoji,
       description,
       tags,
       category_id: selected ? selected : null,
@@ -86,14 +86,22 @@ export default function ToolMetaEditor({ tool, categories, busy, error, onClose,
             <div>
               <p>编辑工具信息 · {tool.id}</p>
               <p className="mt-1 text-xs font-normal text-default-500">
-                名称、Logo、说明、分类、标签和排序都保存在后台，随时可改
+                名称、说明、分类、标签和排序都保存在后台，随时可改；图标使用内置 SVG
               </p>
             </div>
           </ModalHeader>
           <ModalBody className="gap-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_120px]">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_160px]">
               <Input label="工具名称" isRequired value={name} onValueChange={setName} maxLength={60} />
-              <Input label="Logo / 图标" isRequired value={emoji} onValueChange={setEmoji} maxLength={8} description="emoji 或短字符" />
+              <div className="flex items-center gap-3 rounded-medium border border-default-200 bg-default-50 px-3 py-2">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-medium bg-default-100 text-default-700 dark:text-default-200">
+                  <ToolIcon id={tool.id} size={21} />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-foreground">内置 SVG 图标</p>
+                  <p className="text-[11px] text-default-500">按工具自动匹配</p>
+                </div>
+              </div>
             </div>
             <Textarea label="工具说明" value={description} onValueChange={setDescription} maxLength={300} minRows={3} />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

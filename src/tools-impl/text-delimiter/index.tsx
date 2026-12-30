@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { ClipboardIcon } from "../../components/icons";
 import {
   Accordion,
   AccordionItem,
@@ -370,8 +371,9 @@ export default function TextDelimiter() {
               variant="flat"
               onPress={copyResult}
               isDisabled={!result}
+              startContent={<ClipboardIcon size={15} />}
             >
-              📋 复制处理结果
+              复制处理结果
             </Button>
           </CardFooter>
         </Card>

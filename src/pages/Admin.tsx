@@ -37,6 +37,7 @@ import ToolMetaEditor, { type ToolMetaBody } from "../components/admin/ToolMetaE
 import CategoryEditor, { type CategoryBody } from "../components/admin/CategoryEditor";
 import AdmissionConfig from "../components/admin/AdmissionConfig";
 import CloudNotesAdmin from "../components/admin/CloudNotesAdmin";
+import ToolIcon from "../components/ToolIcon";
 
 type Editor =
   | { kind: "user"; user: User | null }
@@ -50,7 +51,7 @@ type Removal = { kind: "user" | "group" | "category"; id: number; name: string }
 const sections: Record<string, { title: string; description: string }> = {
   users: { title: "用户账号", description: "创建账号、分配用户组，管理账号状态与密码。" },
   groups: { title: "用户组", description: "按团队或使用场景组织账号，统一分配工具权限。" },
-  tools: { title: "工具管理", description: "自定义工具名称、Logo、说明、分类、标签，并配置访问权限。" },
+  tools: { title: "工具管理", description: "自定义工具名称、说明、分类、标签，并配置访问权限；图标使用内置 SVG。" },
   categories: { title: "工具分类", description: "维护首页分类的名称、说明与展示顺序。" },
   "tool-configs": { title: "工具配置", description: "集中管理各工具专属的后台参数与运行统计，避免一级栏目随工具数量膨胀。" },
   audit: { title: "审计记录", description: "查看最新 200 条账号、权限与登录操作。" },
@@ -169,7 +170,7 @@ export default function Admin() {
       {(tab === "users" || tab === "tools") && (
         <Input
           aria-label="搜索管理数据"
-          placeholder={tab === "users" ? "搜索用户名、显示名称或组名" : "搜索工具名称、Logo、标签、ID 或分类"}
+          placeholder={tab === "users" ? "搜索用户名、显示名称或组名" : "搜索工具名称、说明、标签、ID 或分类"}
           value={query}
           onValueChange={setQuery}
           isClearable
@@ -288,7 +289,7 @@ export default function Admin() {
                   <CardBody className="flex flex-col gap-4 p-5">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="flex min-w-0 items-start gap-3">
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-medium bg-default-100 text-xl">{tool.emoji}</div>
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-medium bg-default-100 text-default-700 dark:text-default-200"><ToolIcon id={tool.id} size={23} /></div>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="font-semibold">{tool.name}</h3>

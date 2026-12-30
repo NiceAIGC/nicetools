@@ -16,6 +16,7 @@ import {
 } from "@heroui/react";
 
 import { ApiError } from "../../api/client";
+import { LockIcon } from "../../components/icons";
 import { copyText } from "../../utils/copyText";
 import {
   createNote,
@@ -755,7 +756,7 @@ export default function Workspace() {
                         {item.pinned && <Chip size="sm" variant="flat" color="warning">置顶</Chip>}
                       </div>
                       {item.locked ? (
-                        <p className="text-xs text-default-500">🔒 输入访问密码后可查看正文</p>
+                        <p className="inline-flex items-center gap-1 text-xs text-default-500"><LockIcon size={12} />输入访问密码后可查看正文</p>
                       ) : (
                         <p className="line-clamp-2 whitespace-pre-wrap break-words text-xs text-default-500">
                           {item.preview || "（空摘要）"}
@@ -784,7 +785,7 @@ export default function Workspace() {
             {!detailLoading && !draft && lockedTarget && (
               <div className="flex flex-col items-start gap-3 py-6">
                 <div className="flex items-center gap-2">
-                  <span aria-hidden="true" className="text-2xl">🔒</span>
+                  <span aria-hidden="true" className="text-primary"><LockIcon size={28} /></span>
                   <div>
                     <p className="font-medium">{lockedTarget.title || "已锁定便签"}</p>
                     <p className="text-xs text-default-500">该便签设置了访问密码。解锁后可查看与编辑正文。</p>

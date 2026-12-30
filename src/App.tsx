@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Routes, Route, Link, useLocation, useNavigate } from "react-router-dom";
 import { Avatar, Button, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Navbar, NavbarBrand, NavbarContent, NavbarItem, NavbarMenu, NavbarMenuItem, NavbarMenuToggle, Spinner, Tooltip } from "@heroui/react";
 import Home from "./pages/Home";
@@ -11,9 +11,10 @@ import { SearchContext } from "./search";
 import { currentTheme, storeTheme, type Theme } from "./utils/theme";
 import { RequireAuth, useAuth } from "./auth/AuthContext";
 import { api, json } from "./api/client";
+import { BrandIcon } from "./components/icons";
 
 export default function App() {
-  const { session, loading, refresh } = useAuth();
+  const { session, loading, refresh, tools } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [query, setQuery] = useState("");
@@ -26,6 +27,21 @@ export default function App() {
   const user = session?.user;
   const displayName = user?.display_name || user?.username || "账户";
   const initials = displayName.slice(0, 1).toUpperCase();
+
+  useEffect(() => {
+    const path = location.pathname;
+    let title = "NiceTools · 在线工具集";
+    if (path === "/") title = "全部工具 · NiceTools";
+    else if (path === "/login") title = "登录 · NiceTools";
+    else if (path === "/account") title = "账号设置 · NiceTools";
+    else if (path === "/admin") title = "管理后台 · NiceTools";
+    else if (path.startsWith("/tools/")) {
+      const id = decodeURIComponent(path.slice("/tools/".length).split("/")[0] ?? "");
+      const tool = tools?.find(item => item.id === id);
+      title = tool ? `${tool.name} · NiceTools` : "工具 · NiceTools";
+    }
+    document.title = title;
+  }, [location.pathname, tools]);
 
   function toggleTheme() {
     const next: Theme = theme === "dark" ? "light" : "dark";
@@ -65,7 +81,7 @@ export default function App() {
       >
         <NavbarBrand className="!flex-none">
           <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap" onClick={() => setMenuOpen(false)}>
-            <span aria-hidden="true" className="shrink-0 text-2xl leading-none">🧰</span>
+            <BrandIcon size={27} className="shrink-0 text-primary" />
             <span className="text-lg font-semibold tracking-tight text-foreground">NiceTools</span>
           </Link>
         </NavbarBrand>

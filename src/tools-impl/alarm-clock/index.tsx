@@ -131,7 +131,7 @@ export default function AlarmClock() {
   useEffect(() => {
     const title = document.title;
     const timer = window.setInterval(() => {
-      document.title = ringingRef.current ? (document.title === "⏰ 响铃中！" ? title : "⏰ 响铃中！") : title;
+      document.title = ringingRef.current ? (document.title === "响铃中！ · NiceTools" ? title : "响铃中！ · NiceTools") : title;
     }, 900);
     return () => { window.clearInterval(timer); document.title = title; };
   }, []);

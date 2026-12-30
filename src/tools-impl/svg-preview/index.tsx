@@ -28,6 +28,7 @@ import {
   Textarea,
 } from "@heroui/react";
 import { copyText } from "../../utils/copyText";
+import { ImageIcon } from "../../components/icons";
 import { parseSvgSource, type ParsedSvg, type ParseResult } from "./svg";
 
 const EXAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300" width="480" height="300">
@@ -627,8 +628,8 @@ export default function SvgPreview() {
                 </>
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-default-500">
-                  <span aria-hidden="true" className="text-4xl">
-                    🖼️
+                  <span aria-hidden="true" className="text-default-300 dark:text-default-600">
+                    <ImageIcon size={42} />
                   </span>
                   <p>
                     {source.trim() && parseError

@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { getComponent, type ToolMeta } from "../tools/registry";
 import { api, ApiError, type ToolAccess } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import ToolIcon from "../components/ToolIcon";
 import NotFound from "./NotFound";
 
 type Gate = { id: string; identity: string; status: "ok" | "hidden" | "denied" | "error" };
@@ -57,7 +58,7 @@ export default function ToolPage() {
   const Component = tool.component;
   return <div className={pendingLogin?'hidden':'flex min-w-0 flex-col gap-6'}>
     <Breadcrumbs size="sm"><BreadcrumbItem onPress={() => navigate("/")}>全部工具</BreadcrumbItem><BreadcrumbItem onPress={() => navigate(`/?category=${encodeURIComponent(tool.category)}`)}>{tool.category}</BreadcrumbItem><BreadcrumbItem>{tool.name}</BreadcrumbItem></Breadcrumbs>
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="flex min-w-0 items-start gap-4"><div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-large bg-primary-50 text-3xl">{tool.emoji}</div><div className="min-w-0"><h1 className="text-2xl font-bold">{tool.name}</h1><p className="mt-1 text-sm leading-6 text-default-500">{tool.description}</p><div className="mt-3 flex flex-wrap gap-1.5">{tool.tags.map(tag => <Chip key={tag} size="sm" variant="bordered">{tag}</Chip>)}</div></div></div><Chip color="primary" variant="flat">{tool.category}</Chip></div>
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="flex min-w-0 items-start gap-4"><div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-large bg-primary-50 text-primary"><ToolIcon id={tool.id} size={30} /></div><div className="min-w-0"><h1 className="text-2xl font-bold">{tool.name}</h1><p className="mt-1 text-sm leading-6 text-default-500">{tool.description}</p><div className="mt-3 flex flex-wrap gap-1.5">{tool.tags.map(tag => <Chip key={tag} size="sm" variant="bordered">{tag}</Chip>)}</div></div></div><Chip color="primary" variant="flat">{tool.category}</Chip></div>
     <Component />
   </div>;
 }

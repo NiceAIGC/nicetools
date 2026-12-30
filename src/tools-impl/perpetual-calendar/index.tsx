@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type TouchEvent } from "react";
 import {
+  Accordion,
+  AccordionItem,
   addToast,
   Button,
   Card,
   CardBody,
   Chip,
   Divider,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalHeader,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -320,19 +326,20 @@ function MapPinIcon() {
   );
 }
 
+function TodayIcon() {
+  return (
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="17" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18M8.5 15.5l2.3 2.3 4.7-5" />
+    </svg>
+  );
+}
+
 function CalculatorIcon() {
   return (
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <rect x="4" y="2.5" width="16" height="19" rx="2" />
       <path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M18 6 6 18M6 6l12 12" />
     </svg>
   );
 }
@@ -388,6 +395,7 @@ function ContinuousCalendar({
   onKeyDown,
   onDateContextMenu,
   onDateHoverStart,
+  onDateHoverMove,
   onDateHoverEnd,
 }: {
   initialYear: number;
@@ -405,7 +413,8 @@ function ContinuousCalendar({
   onSwipeMonth: (delta: number) => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
   onDateContextMenu: (key: string, event: ReactMouseEvent<HTMLButtonElement>) => void;
-  onDateHoverStart: (key: string, element: HTMLElement) => void;
+  onDateHoverStart: (key: string, event: ReactMouseEvent<HTMLButtonElement>) => void;
+  onDateHoverMove: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onDateHoverEnd: () => void;
 }) {
   const [range, setRange] = useState<MonthRange>(() => centeredMonthRange(monthSerial(initialYear, initialMonth)));
@@ -418,6 +427,7 @@ function ContinuousCalendar({
   const rafRef = useRef<number | null>(null);
   const wheelRafRef = useRef<number | null>(null);
   const wheelTargetRef = useRef<number | null>(null);
+  const lastWheelAtRef = useRef(0);
   const lastVisibleRef = useRef<number | null>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const weekOrder = weekStart === 1 ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6];
@@ -453,7 +463,7 @@ function ContinuousCalendar({
         return;
       }
       const diff = target - container.scrollTop;
-      if (Math.abs(diff) < 0.6) {
+      if (Math.abs(diff) < 0.6 || performance.now() - lastWheelAtRef.current > 600) {
         container.scrollTop = target;
         wheelTargetRef.current = null;
         wheelRafRef.current = null;
@@ -500,10 +510,23 @@ function ContinuousCalendar({
       const node = getMonthNode(restore.serial);
       if (node) {
         const previousScrollTop = container.scrollTop;
+        const previousTarget = wheelTargetRef.current;
         const nextTop = contentTopOf(container, node) + restore.offset;
         container.scrollTop = Math.max(0, nextTop);
-        const shift = container.scrollTop - previousScrollTop;
-        if (wheelTargetRef.current !== null) wheelTargetRef.current += shift;
+        // 范围重排后只保留一个滚轮步长的惯性，避免把边界动量带进新区间一路滚到 2100 年。
+        if (previousTarget !== null) {
+          const remaining = Math.max(-120, Math.min(120, previousTarget - previousScrollTop));
+          const max = Math.max(0, container.scrollHeight - container.clientHeight);
+          const nextTarget = Math.min(max, Math.max(0, container.scrollTop + remaining));
+          if (Math.abs(nextTarget - container.scrollTop) < 0.6) {
+            stopWheelAnimation();
+          } else {
+            wheelTargetRef.current = nextTarget;
+            if (wheelRafRef.current === null) animateWheel();
+          }
+        }
+      } else {
+        stopWheelAnimation();
       }
       return;
     }
@@ -517,7 +540,7 @@ function ContinuousCalendar({
       if (pending.smooth) container.scrollTo({ top, behavior: "smooth" });
       else container.scrollTop = top;
     }
-  }, [range.start, range.end, getMonthNode, contentTopOf, scrollTopOfNode, stopWheelAnimation]);
+  }, [range.start, range.end, getMonthNode, contentTopOf, scrollTopOfNode, stopWheelAnimation, animateWheel]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -530,6 +553,7 @@ function ContinuousCalendar({
       let delta = event.deltaY;
       if (event.deltaMode === 1) delta *= 18;
       else if (event.deltaMode === 2) delta *= container.clientHeight;
+      lastWheelAtRef.current = performance.now();
       wheelTargetRef.current = Math.min(max, Math.max(0, base + delta));
       if (wheelRafRef.current === null) animateWheel();
     };
@@ -551,7 +575,7 @@ function ContinuousCalendar({
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
       const container = containerRef.current;
-      if (!container) return;
+      if (!container || pendingRestoreRef.current || pendingTargetRef.current) return;
       const currentRange = rangeRef.current;
       const nodes = Array.from(container.querySelectorAll<HTMLElement>("[data-serial]"));
       if (nodes.length === 0) return;
@@ -665,16 +689,6 @@ function ContinuousCalendar({
                   const isTripPicked = tripSelection.has(info.key);
                   const isMonthStart = parts.day === 1;
                   const dashedBorder = `${col < 6 ? "border-r" : ""} ${rowIndex < weeks.length - 1 ? "border-b" : ""} border-dashed border-default-200`;
-                  const title = [
-                    `${info.key} 农历${info.lunarMonth}月${info.lunarDay} 周${WEEK_LABELS[info.week]}`,
-                    info.solarTerm ? `节气：${info.solarTerm}` : "",
-                    info.festivalLabels.length ? `节日：${info.festivalLabels.join("、")}` : "",
-                    info.holiday ? `${info.holiday.name}（${info.holiday.work ? "调休上班" : "放假"}）` : "",
-                    noteDot ? "有备忘" : "",
-                    tagLabel ? `标签：${tagLabel}` : "",
-                    tripLabel ? `行程：${tripLabel}` : "",
-                    tripMode ? "点击或右键选择" : "右键可备注或添加标签",
-                  ].filter(Boolean).join(" · ");
 
                   return (
                     <button
@@ -683,7 +697,6 @@ function ContinuousCalendar({
                       role="gridcell"
                       aria-selected={isSelected}
                       aria-label={`${info.year}年${info.month}月${info.day}日 农历${info.lunarMonth}月${info.lunarDay}${info.solarTerm ? ` ${info.solarTerm}` : ""}${info.festivalLabels.length ? ` ${info.festivalLabels.join("、")}` : ""}${hasMark ? " 有标记" : ""}`}
-                      title={title}
                       onClick={() => {
                         if (tripMode) onToggleTripSelection(info.key);
                         else onSelect({ year: info.year, month: info.month, day: info.day });
@@ -692,7 +705,8 @@ function ContinuousCalendar({
                         event.preventDefault();
                         onDateContextMenu(info.key, event);
                       }}
-                      onMouseEnter={event => onDateHoverStart(info.key, event.currentTarget)}
+                      onMouseEnter={event => onDateHoverStart(info.key, event)}
+                      onMouseMove={onDateHoverMove}
                       onMouseLeave={onDateHoverEnd}
                       className={`relative flex min-h-[82px] min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-center transition-colors focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${dashedBorder} ${
                         isTripPicked
@@ -745,7 +759,6 @@ function ContinuousCalendar({
                           className={`max-w-full truncate rounded border px-1 text-[9px] font-medium leading-3 ${
                             tripLabel ? tripToneClass(tripLabel) : "border-default-200 bg-default-100 text-default-600"
                           }`}
-                          title={markLabel}
                         >
                           {tripLabel ? tripLabel : `#${tagLabel}`}
                         </span>
@@ -872,12 +885,10 @@ function DatePicker({
               const inMonth = parts.year === view.year && parts.month === view.month;
               const isSelected = key === selectedKey;
               const isToday = key === todayKey;
-              const info = getCalendarDay(parts.year, parts.month, parts.day);
               return (
                 <button
                   key={key}
                   type="button"
-                  title={`${parts.year}年${parts.month}月${parts.day}日 农历${info.lunarMonth}月${info.lunarDay}`}
                   onClick={() => choose(parts)}
                   className={`flex h-8 items-center justify-center rounded-small text-xs tabular-nums transition-colors ${
                     isSelected
@@ -964,20 +975,10 @@ function MiniMonth({
             const isToday = info.key === todayKey;
             const mark = marks[info.key];
             const hasMark = markHasContent(mark);
-            const title = [
-              `${info.key} 农历${info.lunarMonth}月${info.lunarDay}`,
-              info.solarTerm ? `节气：${info.solarTerm}` : "",
-              info.festivalLabels.length ? `节日：${info.festivalLabels.join("、")}` : "",
-              info.holiday ? `${info.holiday.name}${info.holiday.work ? "调休上班" : "放假"}` : "",
-              mark?.note?.trim() ? "有备忘" : "",
-              mark?.tag?.trim() ? `标签：${mark.tag.trim()}` : "",
-              mark?.trip?.trim() ? `行程：${mark.trip.trim()}` : "",
-            ].filter(Boolean).join(" · ");
             return (
               <button
                 key={info.key}
                 type="button"
-                title={title}
                 onClick={() => onSelectDay({ year: info.year, month: info.month, day: info.day })}
                 className={`relative flex h-10 min-w-0 flex-col items-center justify-center gap-0.5 rounded-small px-0.5 transition-colors hover:bg-default-100 ${
                   isSelected ? "bg-primary-50 dark:bg-primary-50/10" : isToday ? "bg-primary-50/40" : ""
@@ -1054,7 +1055,6 @@ function YearCalendar({
               <button
                 key={`${item.key}-${item.label}`}
                 type="button"
-                title={`${item.key} ${item.label} 农历${item.lunar}`}
                 onClick={() => {
                   const parts = parseDateKey(item.key);
                   if (parts) onSelectDay(parts);
@@ -1116,13 +1116,15 @@ function PillarCard({ title, value, naYin }: { title: string; value: string; naY
 
 type CalcTab = "diff" | "offset" | "lunar";
 
-function DateToolsPanel({
+function DateToolsModal({
+  isOpen,
   selected,
   today,
   weekStart,
   onJump,
   onClose,
 }: {
+  isOpen: boolean;
   selected: DateParts;
   today: DateParts;
   weekStart: WeekStart;
@@ -1208,32 +1210,38 @@ function DateToolsPanel({
   );
 
   return (
-    <Card className="min-w-0 border border-dashed border-default-300 shadow-none">
-      <CardBody className="gap-3 p-3 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">日期计算与农历跳转</h3>
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 rounded-medium bg-default-100 p-0.5">
-              {([
-                { key: "diff", label: "日期间隔" },
-                { key: "offset", label: "N 天后/前" },
-                { key: "lunar", label: "农历跳转" },
-              ] as const).map(item => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setTab(item.key)}
-                  className={`rounded-small px-2 py-1 text-[11px] transition-colors ${tab === item.key ? "bg-primary text-primary-foreground" : "text-default-500 hover:bg-default-200/60"}`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-            <Button isIconOnly size="sm" variant="light" aria-label="收起日期工具" onPress={onClose}>
-              <CloseIcon />
-            </Button>
+    <Modal isOpen={isOpen} onOpenChange={open => { if (!open) onClose(); }} size="3xl" scrollBehavior="inside" placement="center">
+      <ModalContent>
+        <ModalHeader className="flex flex-col gap-1">
+          <span>日期工具</span>
+          <span className="text-xs font-normal leading-5 text-default-500">
+            日期间隔、N 天后/前与农历公历互跳。计算结果可直接定位到日历中的对应日期。
+          </span>
+        </ModalHeader>
+        <ModalBody className="gap-4 pb-5">
+          <div className="flex flex-wrap items-center gap-1 self-start rounded-medium bg-default-100 p-1">
+            {([
+              { key: "diff", label: "日期间隔" },
+              { key: "offset", label: "N 天后/前" },
+              { key: "lunar", label: "农历跳转" },
+            ] as const).map(item => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setTab(item.key)}
+                className={`rounded-small px-3 py-1.5 text-xs font-medium transition-colors ${tab === item.key ? "bg-primary text-primary-foreground shadow-sm" : "text-default-500 hover:bg-default-200/60"}`}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
-        </div>
+          <p className="text-xs leading-5 text-default-500">
+            {tab === "diff"
+              ? "选择开始与结束日期，查看相差天数、周数及先后关系。"
+              : tab === "offset"
+                ? "以当前选中日期为基准，计算 N 天后或 N 天前的公历日期。"
+                : "选择农历年月日，自动换算为对应公历日期并定位。"}
+          </p>
 
         {tab === "diff" && (
           <div className="space-y-3">
@@ -1283,19 +1291,21 @@ function DateToolsPanel({
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
+                color="primary"
                 variant="flat"
                 isDisabled={!diffStartParts}
                 onPress={() => diffStartParts && onJump(diffStartParts)}
               >
-                跳到开始日期
+                定位到开始日期
               </Button>
               <Button
                 size="sm"
+                color="primary"
                 variant="flat"
                 isDisabled={!diffEndParts}
                 onPress={() => diffEndParts && onJump(diffEndParts)}
               >
-                跳到结束日期
+                定位到结束日期
               </Button>
               <Button
                 size="sm"
@@ -1305,7 +1315,7 @@ function DateToolsPanel({
                   setDiffEnd(diffStart);
                 }}
               >
-                交换
+                交换日期
               </Button>
             </div>
           </div>
@@ -1465,8 +1475,9 @@ function DateToolsPanel({
             </Button>
           </div>
         )}
-      </CardBody>
-    </Card>
+        </ModalBody>
+      </ModalContent>
+    </Modal>
   );
 }
 
@@ -1670,6 +1681,9 @@ export default function PerpetualCalendar() {
   const [tagDraft, setTagDraft] = useState("");
   const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
+  const hoverPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverPosRef = useRef({ x: 0, y: 0 });
+  const hoverTooltipRef = useRef<HTMLDivElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget>(() => {
     const now = todayParts();
@@ -1712,6 +1726,7 @@ export default function PerpetualCalendar() {
         window.clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = null;
       }
+      hoverPointerRef.current = null;
       setHoverPreview(null);
     };
     window.addEventListener("scroll", clearHover, true);
@@ -1901,25 +1916,47 @@ export default function PerpetualCalendar() {
     }
   }
 
-  function handleDateHoverStart(key: string, element: HTMLElement): void {
+  function hoverPosition(clientX: number, clientY: number): { x: number; y: number } {
+    const width = 248;
+    const estimatedHeight = 180;
+    const gap = 12;
+    let left = clientX + gap;
+    if (left + width > window.innerWidth - 8) left = clientX - width - gap;
+    left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - width - 8));
+    let top = clientY + gap;
+    if (top + estimatedHeight > window.innerHeight - 8) top = clientY - estimatedHeight - gap;
+    top = Math.min(Math.max(8, top), Math.max(8, window.innerHeight - estimatedHeight - 8));
+    return { x: left, y: top };
+  }
+
+  function handleDateHoverStart(key: string, event: ReactMouseEvent<HTMLButtonElement>): void {
     clearHoverTimer();
+    const pointer = { x: event.clientX, y: event.clientY };
+    hoverPointerRef.current = pointer;
     if (!markHasContent(marks[key])) return;
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
-      const rect = element.getBoundingClientRect();
-      const width = 248;
-      const estimatedHeight = 160;
-      const left = Math.min(Math.max(8, rect.left + rect.width / 2 - width / 2), Math.max(8, window.innerWidth - width - 8));
-      let top = rect.bottom + 8;
-      if (top + estimatedHeight > window.innerHeight - 8) {
-        top = Math.max(8, rect.top - estimatedHeight - 8);
-      }
-      setHoverPreview({ key, x: left, y: top });
-    }, 2500);
+      const current = hoverPointerRef.current ?? pointer;
+      const position = hoverPosition(current.x, current.y);
+      hoverPosRef.current = position;
+      setHoverPreview({ key, x: position.x, y: position.y });
+    }, 1500);
+  }
+
+  function handleDateHoverMove(event: ReactMouseEvent<HTMLButtonElement>): void {
+    const pointer = { x: event.clientX, y: event.clientY };
+    hoverPointerRef.current = pointer;
+    const tooltip = hoverTooltipRef.current;
+    if (!tooltip) return;
+    const position = hoverPosition(pointer.x, pointer.y);
+    hoverPosRef.current = position;
+    tooltip.style.left = `${position.x}px`;
+    tooltip.style.top = `${position.y}px`;
   }
 
   function handleDateHoverEnd(): void {
     clearHoverTimer();
+    hoverPointerRef.current = null;
     setHoverPreview(null);
   }
 
@@ -2074,7 +2111,6 @@ export default function PerpetualCalendar() {
                   </Tooltip>
                 )}
               </div>
-              <Button size="sm" variant="flat" color="primary" onPress={goToday}>今天</Button>
             </div>
 
             <div className="flex items-center gap-1 rounded-medium bg-default-100 p-0.5">
@@ -2110,6 +2146,7 @@ export default function PerpetualCalendar() {
               variant={toolsOpen ? "solid" : "flat"}
               color={toolsOpen ? "primary" : "default"}
               className="h-9"
+              aria-haspopup="dialog"
               startContent={<CalculatorIcon />}
               endContent={<span className={`transition-transform ${toolsOpen ? "rotate-180" : ""}`}><ChevronDownIcon /></span>}
               onPress={() => setToolsOpen(open => !open)}
@@ -2190,18 +2227,17 @@ export default function PerpetualCalendar() {
         </CardBody>
       </Card>
 
-      {toolsOpen && (
-        <DateToolsPanel
-          selected={selected}
-          today={today}
-          weekStart={weekStart}
-          onJump={parts => {
-            jumpToDate(parts);
-            setToolsOpen(false);
-          }}
-          onClose={() => setToolsOpen(false)}
-        />
-      )}
+      <DateToolsModal
+        isOpen={toolsOpen}
+        selected={selected}
+        today={today}
+        weekStart={weekStart}
+        onJump={parts => {
+          jumpToDate(parts);
+          setToolsOpen(false);
+        }}
+        onClose={() => setToolsOpen(false)}
+      />
 
       {viewMode === "month" ? (
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.82fr)]">
@@ -2222,6 +2258,7 @@ export default function PerpetualCalendar() {
             onKeyDown={handleGridKeyDown}
             onDateContextMenu={handleDateContextMenu}
             onDateHoverStart={handleDateHoverStart}
+            onDateHoverMove={handleDateHoverMove}
             onDateHoverEnd={handleDateHoverEnd}
           />
           <div className="flex min-w-0 flex-col gap-4">
@@ -2264,6 +2301,39 @@ export default function PerpetualCalendar() {
           />
         </div>
       )}
+
+      <Button
+        size="sm"
+        color="primary"
+        radius="full"
+        aria-label="回到今日"
+        className="fixed bottom-5 right-5 z-40 h-10 gap-1.5 px-4 shadow-lg sm:bottom-8 sm:right-8"
+        startContent={<TodayIcon />}
+        onPress={goToday}
+      >
+        今日
+      </Button>
+
+      <Accordion variant="bordered">
+        <AccordionItem
+          key="guide"
+          aria-label="使用说明"
+          title="使用说明"
+          subtitle="连续月历、日期工具、本地标记与快捷操作"
+        >
+          <div className="flex flex-col gap-3 pb-2 text-sm leading-6 text-default-600">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <p><strong className="font-medium text-foreground">连续月历：</strong>在月历中滚动鼠标滚轮或滑动触摸板，可跨月份连续浏览；顶部年月会随滚动自动联动。</p>
+              <p><strong className="font-medium text-foreground">日期工具：</strong>点击顶部“日期工具”打开弹窗，可计算日期间隔、N 天后/前，或按农历日期跳转到公历。</p>
+              <p><strong className="font-medium text-foreground">本地标记：</strong>右键某一天可编辑备忘、添加标签或清除标记；在临时备注模式下可多选日期批量标注行程地点。</p>
+              <p><strong className="font-medium text-foreground">悬浮预览：</strong>鼠标在有备忘、标签或行程的日期上停留 1.5 秒，预览会跟随鼠标显示；移出日期即隐藏。</p>
+              <p><strong className="font-medium text-foreground">年视图：</strong>切换“年历”可查看全年农历、节气、传统节日与放假/调休节点。</p>
+              <p><strong className="font-medium text-foreground">本地保存：</strong>备忘、标签和行程只保存在当前浏览器，不会上传服务器；清除浏览器数据后不会恢复。</p>
+            </div>
+            <p>键盘可用方向键切换日期，<code>PageUp</code> / <code>PageDown</code> 切换月份，<code>Home</code> 回到今日。日历范围为 1900–2100 年。</p>
+          </div>
+        </AccordionItem>
+      </Accordion>
 
       {contextMenu && contextInfo && (
         <div
@@ -2327,8 +2397,9 @@ export default function PerpetualCalendar() {
 
       {hoverPreview && hoverInfo && hoverMark && markHasContent(hoverMark) && (
         <div
+          ref={hoverTooltipRef}
           role="tooltip"
-          style={{ left: hoverPreview.x, top: hoverPreview.y }}
+          style={{ left: hoverPosRef.current.x, top: hoverPosRef.current.y }}
           className="pointer-events-none fixed z-50 w-[248px] animate-[calendar-pop_160ms_ease-out] rounded-large border border-default-200 bg-content1/95 p-3 shadow-xl backdrop-blur-md"
         >
           <div className="flex items-baseline justify-between gap-2">

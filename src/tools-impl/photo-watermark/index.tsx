@@ -19,6 +19,7 @@ import {
   Slider,
 } from "@heroui/react";
 
+import { UploadIcon } from "../../components/icons";
 import {
   MAX_WATERMARK_TEXT,
   canvasToBlob,
@@ -625,8 +626,8 @@ export default function PhotoWatermark() {
                 : "border-default-300 bg-default-50 hover:border-primary hover:bg-default-100"
             }`}
           >
-            <span className="text-3xl" aria-hidden>
-              📁
+            <span className="text-default-400" aria-hidden>
+              <UploadIcon size={36} />
             </span>
             <span className="text-sm text-foreground">点击或拖拽图片到此处上传</span>
             <span className="text-xs text-default-400">

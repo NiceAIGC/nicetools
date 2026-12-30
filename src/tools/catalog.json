@@ -3,7 +3,7 @@
     "id": "photo-watermark",
     "name": "离线照片水印打码工具",
     "description": "在浏览器本地为图片添加水印打码，支持平铺、单点与自定义数量布局，可批量打包下载。",
-    "emoji": "🖼️",
+    "emoji": "image",
     "category": "图片工具",
     "tags": [
       "水印",
@@ -17,7 +17,7 @@
     "id": "alarm-clock",
     "name": "在线闹钟",
     "description": "在浏览器中创建多个闹钟，支持重复提醒、贪睡和声音通知。",
-    "emoji": "⏰",
+    "emoji": "alarm",
     "category": "生活工具",
     "tags": [
       "闹钟",
@@ -30,7 +30,7 @@
     "id": "llm-connectivity",
     "name": "大模型连通性测试",
     "description": "用 OpenAI、Claude 或 Gemini 格式探测模型接口是否可用，支持流式输出、curl 复测命令与本地记录配置。",
-    "emoji": "🔌",
+    "emoji": "plug",
     "category": "AI 工具",
     "tags": [
       "LLM",
@@ -47,7 +47,7 @@
     "id": "llm-cost",
     "name": "大模型费用计算器",
     "description": "按 TPM、时长、输入输出比例、缓存命中率和支付折扣估算 token 成本。",
-    "emoji": "💰",
+    "emoji": "cost",
     "category": "AI 工具",
     "tags": [
       "LLM",
@@ -60,7 +60,7 @@
     "id": "prompt-cache-probe",
     "name": "Prompt 缓存探测器",
     "description": "预热固定前缀后发起并发请求，检测上游 API 的缓存命中情况。",
-    "emoji": "🧪",
+    "emoji": "lab",
     "category": "AI 工具",
     "tags": [
       "Prompt Cache",
@@ -71,7 +71,7 @@
     "id": "json-value-extractor",
     "name": "JSON 值提取工具",
     "description": "逐行解析 JSON 对象，提取指定顶层键的值并汇总输出。",
-    "emoji": "🔎",
+    "emoji": "json",
     "category": "文本工具",
     "tags": [
       "JSON",
@@ -83,7 +83,7 @@
     "id": "text-delimiter",
     "name": "多行文本分隔工具",
     "description": "按自定义分隔符拆分多行文本，并按索引顺序重排、拼接。",
-    "emoji": "✂️",
+    "emoji": "split",
     "category": "文本工具",
     "tags": [
       "文本分隔",
@@ -96,7 +96,7 @@
     "backend": true,
     "name": "文档转扫描件",
     "description": "本地转换 PDF、图片、Word、TXT。手写签名、印章去白底、文字与图片水印，逐页预览并导出 PDF 或图片包。可选保存个人云端素材。",
-    "emoji": "📠",
+    "emoji": "scan",
     "category": "文档工具",
     "tags": [
       "PDF",
@@ -115,7 +115,7 @@
     "id": "business-card",
     "name": "名片制作",
     "description": "水印回纹风格的在线名片制作：内容、版式、配色、字号、水印全可配置，信息保存在本机，一键导出高清 PNG/JPG。",
-    "emoji": "🪪",
+    "emoji": "card",
     "category": "图片工具",
     "tags": [
       "名片",
@@ -128,7 +128,7 @@
     "id": "llm-admission",
     "name": "大模型准入测试",
     "description": "按准入标准对模型渠道做分档测试：服务端异步执行，可暂停续跑，报告带水印导出，支持详细与脱敏两版。",
-    "emoji": "🛂",
+    "emoji": "admit",
     "category": "AI 工具",
     "tags": [
       "准入测试",
@@ -142,7 +142,7 @@
     "id": "cloud-notes",
     "name": "云便签与剪切板",
     "description": "登录后保存多条云便签/剪切板：支持访问密码、过期自动删除与置顶；可生成带密码的限时分享链接，游客也能提取内容。",
-    "emoji": "📋",
+    "emoji": "notes",
     "category": "效率工具",
     "tags": [
       "便签",
@@ -158,7 +158,7 @@
     "id": "svg-preview",
     "name": "SVG 在线预览",
     "description": "粘贴、输入或上传 SVG 代码并实时预览矢量图，支持缩放拖拽、透明背景检查、红色边界提示与 SVG 文件下载。全部在浏览器本地处理。",
-    "emoji": "🖼️",
+    "emoji": "svg",
     "category": "图片工具",
     "tags": [
       "SVG",
@@ -172,7 +172,7 @@
     "id": "two-factor",
     "name": "2FA 动态验证码",
     "description": "在浏览器本地生成 TOTP/HOTP 动态验证码，支持 Base32 密钥与 otpauth:// 链接解析、SHA-1/256/512、6/8 位、自定义周期与计数器、多账户管理及 JSON 导入导出。",
-    "emoji": "🔐",
+    "emoji": "2fa",
     "category": "安全工具",
     "tags": [
       "2FA",
@@ -187,7 +187,7 @@
     "id": "data-masking",
     "name": "数据脱敏",
     "description": "按行批量或混合文本自动识别，一键脱敏手机号、身份证号、姓名、邮箱与银行卡号，支持复制与导出 TXT，全部在本地处理。",
-    "emoji": "🎭",
+    "emoji": "mask",
     "category": "安全工具",
     "tags": [
       "数据脱敏",
@@ -203,7 +203,7 @@
     "id": "text-diff",
     "name": "文本差异对比",
     "description": "并排或行内对比两段文本，自动高亮新增、删除与词级修改，支持忽略大小写/空白、文件导入、交换与复制差异。",
-    "emoji": "🔍",
+    "emoji": "diff",
     "category": "文本工具",
     "tags": [
       "文本对比",
@@ -217,7 +217,7 @@
     "id": "js-encrypt",
     "name": "JS 混淆加密",
     "description": "在浏览器本地对 JS 源码进行轻量/标准/强化混淆包装，支持随机密钥、分块、完整性校验、安全域名锁定与跳转保护，可复制或下载。",
-    "emoji": "🧩",
+    "emoji": "js",
     "category": "安全工具",
     "tags": [
       "JavaScript",
@@ -232,7 +232,7 @@
     "id": "perpetual-calendar",
     "name": "万年历与黄历",
     "description": "完整万年历日历：支持真连续滚动月历、默认周日开头、年历农历与节日节点、公历/农历互跳、日期间隔与 N 天后/前计算，以及每日宜忌黄历、本日备忘、右键标签与临时行程多选标记，全部在浏览器本地计算。",
-    "emoji": "📅",
+    "emoji": "cal",
     "category": "效率工具",
     "tags": [
       "万年历",
