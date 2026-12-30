@@ -57,3 +57,10 @@ export function ClipboardIcon({ size = 16, className }: IconProps) {
     </svg>
   );
 }
+export function SwapIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M8 4 4 8l4 4M4 8h15M16 20l4-4-4-4M20 16H5" />
+    </svg>
+  );
+}

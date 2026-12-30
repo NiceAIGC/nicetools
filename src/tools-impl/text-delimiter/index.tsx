@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ClipboardIcon } from "../../components/icons";
+import { ClipboardIcon, SwapIcon } from "../../components/icons";
 import {
   Accordion,
   AccordionItem,
@@ -238,7 +238,7 @@ export default function TextDelimiter() {
                  onValueChange={setIndexOrder}
                  description="支持逗号、空格、Tab、减号、中文逗号等任意混合，例如 0，2-1 或 0 2 1；也可点击下方列号按顺序添加"
                  variant="bordered"
-                 startContent={<span aria-hidden>↕️</span>}
+                 startContent={<SwapIcon size={16} />}
                />
                <div className="flex flex-wrap items-center gap-1.5">
                  <span className="mr-1 text-xs text-default-400">点击添加列（悬停可预览首行内容）：</span>
