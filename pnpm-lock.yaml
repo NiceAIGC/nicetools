@@ -20,6 +20,9 @@ importers:
       jszip:
         specifier: ^3.10.2
         version: 3.10.2
+      lunar-typescript:
+        specifier: 1.9.1
+        version: 1.9.1
       pdfjs-dist:
         specifier: ^6.4.299
         version: 6.4.299
@@ -2256,6 +2259,9 @@ packages:
 
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
+
+  lunar-typescript@1.9.1:
+    resolution: {integrity: sha512-ckPZEbuowyE9bykRtpeea6QUf9FthOqlxVy1CbfrbT64H0Axp/ksoyi1yBqo7nCnkDmxJQ7+MCwm1SEAZCgMqw==}
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
@@ -5548,6 +5554,8 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
+
+  lunar-typescript@1.9.1: {}
 
   magic-string@0.30.21:
     dependencies:
