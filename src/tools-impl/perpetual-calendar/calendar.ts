@@ -1,4 +1,4 @@
-import { HolidayUtil, Solar } from "lunar-typescript";
+import { HolidayUtil, Lunar, LunarYear, Solar } from "lunar-typescript";
 
 export const MIN_YEAR = 1900;
 export const MAX_YEAR = 2100;
@@ -39,6 +39,23 @@ export type SolarTermInfo = {
   dateKey: string;
   dateText: string;
   daysAfter: number;
+};
+
+export type LunarMonthOption = {
+  value: string;
+  month: number;
+  leap: boolean;
+  label: string;
+  dayCount: number;
+};
+
+export type LunarDateParts = {
+  year: number;
+  month: number;
+  leap: boolean;
+  day: number;
+  monthLabel: string;
+  dayLabel: string;
 };
 
 export type DayDetail = CalendarDay & {
@@ -83,8 +100,15 @@ export type DayDetail = CalendarDay & {
 };
 
 const DAY_MS = 86_400_000;
+const LUNAR_MONTH_NAMES = ["正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月"];
+const LUNAR_DAY_NAMES = [
+  "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+  "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+  "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
+];
 const dayCache = new Map<string, CalendarDay>();
 const monthTermsCache = new Map<string, SolarTermInfo[]>();
+const lunarMonthCache = new Map<number, LunarMonthOption[]>();
 
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
@@ -279,6 +303,64 @@ export function scanSolarTerm(parts: DateParts, direction: 1 | -1): SolarTermInf
   return null;
 }
 
+export function getLunarMonthOptions(lunarYear: number): LunarMonthOption[] {
+  if (lunarYear < MIN_YEAR || lunarYear > MAX_YEAR) return [];
+  const cached = lunarMonthCache.get(lunarYear);
+  if (cached) return cached;
+  const options = LunarYear.fromYear(lunarYear).getMonthsInYear().map((monthInfo): LunarMonthOption => {
+    const leap = monthInfo.isLeap();
+    const month = Math.abs(monthInfo.getMonth());
+    return {
+      value: `${leap ? "L" : ""}${month}`,
+      month,
+      leap,
+      label: `${leap ? "闰" : ""}${LUNAR_MONTH_NAMES[month - 1] ?? `${month}月`}`,
+      dayCount: monthInfo.getDayCount(),
+    };
+  });
+  lunarMonthCache.set(lunarYear, options);
+  return options;
+}
+
+export function parseLunarMonthValue(value: string): { month: number; leap: boolean } | null {
+  const match = /^(L?)(\d{1,2})$/.exec(value);
+  if (!match) return null;
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  return { month, leap: match[1] === "L" };
+}
+
+export function lunarDayName(day: number): string {
+  return LUNAR_DAY_NAMES[day - 1] ?? `${day}`;
+}
+
+export function getLunarDateParts(parts: DateParts): LunarDateParts {
+  const lunar = Solar.fromYmd(parts.year, parts.month, parts.day).getLunar();
+  const rawMonth = lunar.getMonth();
+  const month = Math.abs(rawMonth);
+  const leap = rawMonth < 0;
+  return {
+    year: lunar.getYear(),
+    month,
+    leap,
+    day: lunar.getDay(),
+    monthLabel: `${leap ? "闰" : ""}${lunar.getMonthInChinese()}月`,
+    dayLabel: lunar.getDayInChinese(),
+  };
+}
+
+export function solarFromLunar(lunarYear: number, month: number, leap: boolean, day: number): DateParts | null {
+  const option = getLunarMonthOptions(lunarYear).find(item => item.month === month && item.leap === leap);
+  if (!option || day < 1 || day > option.dayCount) return null;
+  try {
+    const solar = Lunar.fromYmd(lunarYear, leap ? -month : month, day).getSolar();
+    const parts = { year: solar.getYear(), month: solar.getMonth(), day: solar.getDay() };
+    return isValidDateParts(parts) ? parts : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getMonthSolarTerms(year: number, month: number): SolarTermInfo[] {
   const cacheKey = `${year}-${month}`;
   const cached = monthTermsCache.get(cacheKey);
@@ -360,6 +442,6 @@ export function getDayDetail(year: number, month: number, day: number): DayDetai
 export function formatDistanceFromToday(target: DateParts, today: DateParts): string {
   const diff = daysBetween(today, target);
   if (diff === 0) return "今天";
-  if (diff > 0) return `还有 ${diff} 天`;
-  return `已过去 ${Math.abs(diff)} 天`;
+  if (diff > 0) return `${diff} 天后`;
+  return `${Math.abs(diff)} 天前`;
 }
