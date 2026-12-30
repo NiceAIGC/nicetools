@@ -4,6 +4,17 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@keyframes calendar-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 /* 页面统一由视口滚动；预留滚动条槽位，弹层锁定滚动时不会让整页横向抖动。 */
 html {
   scrollbar-gutter: stable;
