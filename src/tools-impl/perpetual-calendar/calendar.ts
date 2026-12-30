@@ -93,7 +93,6 @@ export type DayDetail = CalendarDay & {
   pengZuGan: string;
   pengZuZhi: string;
   yueXiang: string;
-  positions: Array<{ label: string; value: string }>;
   nextTerm: SolarTermInfo | null;
   dayOfYear: number;
   daysInYear: number;
@@ -426,13 +425,6 @@ export function getDayDetail(year: number, month: number, day: number): DayDetai
     pengZuGan: lunar.getPengZuGan(),
     pengZuZhi: lunar.getPengZuZhi(),
     yueXiang: lunar.getYueXiang(),
-    positions: [
-      { label: "喜神", value: lunar.getDayPositionXiDesc() },
-      { label: "福神", value: lunar.getDayPositionFuDesc() },
-      { label: "财神", value: lunar.getDayPositionCaiDesc() },
-      { label: "阳贵", value: lunar.getDayPositionYangGuiDesc() },
-      { label: "阴贵", value: lunar.getDayPositionYinGuiDesc() },
-    ],
     nextTerm,
     dayOfYear: dayOfYear({ year, month, day }),
     daysInYear: daysInYear(year),

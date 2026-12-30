@@ -71,11 +71,24 @@ type ScrollTarget = {
   month: number;
   nonce: number;
   smooth: boolean;
+  offsetRows?: number;
 };
 
 type MonthRange = {
   start: number;
   end: number;
+};
+
+type YearRange = {
+  start: number;
+  end: number;
+};
+
+type YearScrollTarget = {
+  year: number;
+  month?: number;
+  nonce: number;
+  smooth: boolean;
 };
 
 type HoverPreview = {
@@ -124,6 +137,15 @@ const KEY_SOLAR_TERMS: Record<string, true> = {
 const MIN_MONTH_SERIAL = MIN_YEAR * 12;
 const MAX_MONTH_SERIAL = MAX_YEAR * 12 + 11;
 const MONTH_RANGE_RADIUS = 12;
+const YEAR_RANGE_RADIUS = 2;
+const MONTH_TINTS = [
+  "bg-sky-50/45 dark:bg-sky-400/[0.035]",
+  "bg-amber-50/40 dark:bg-amber-400/[0.03]",
+] as const;
+const MONTH_WATERMARK_TINTS = [
+  "text-sky-700/10 dark:text-sky-200/10",
+  "text-amber-800/10 dark:text-amber-200/10",
+] as const;
 
 function monthSerial(year: number, month: number): number {
   return year * 12 + month - 1;
@@ -135,6 +157,21 @@ function monthFromSerial(serial: number): { year: number; month: number } {
 
 function clampMonthSerial(serial: number): number {
   return Math.min(MAX_MONTH_SERIAL, Math.max(MIN_MONTH_SERIAL, serial));
+}
+
+function monthTintClass(month: number): string {
+  return MONTH_TINTS[(month - 1) % MONTH_TINTS.length];
+}
+
+function monthWatermarkClass(month: number): string {
+  return MONTH_WATERMARK_TINTS[(month - 1) % MONTH_WATERMARK_TINTS.length];
+}
+
+function centeredYearRange(year: number): YearRange {
+  return {
+    start: Math.max(MIN_YEAR, year - YEAR_RANGE_RADIUS),
+    end: Math.min(MAX_YEAR, year + YEAR_RANGE_RADIUS),
+  };
 }
 
 function centeredMonthRange(serial: number): MonthRange {
@@ -213,7 +250,7 @@ function loadWeekStart(): WeekStart {
 
 function ChevronIcon({ direction, double = false }: { direction: "left" | "right"; double?: boolean }) {
   return (
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       {direction === "left" ? (
         <>
           <path d="m15 18-6-6 6-6" />
@@ -303,15 +340,28 @@ function buildSummary(detail: DayDetail, selected: DateParts, today: DateParts, 
 function CalendarIcon() {
   return (
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="4" width="18" height="18" rx="2" />
-      <path d="M16 2v4M8 2v4M3 10h18" />
+      <rect x="3" y="4.5" width="18" height="16.5" rx="2.5" />
+      <path d="M3.8 9.2h16.4M8 2.8v3.4M16 2.8v3.4" />
+      <rect x="7" y="12" width="4" height="3" rx="1" fill="currentColor" stroke="none" opacity="0.65" />
+      <rect x="13" y="12" width="4" height="3" rx="1" fill="currentColor" stroke="none" opacity="0.35" />
+    </svg>
+  );
+}
+
+function YearViewIcon() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" />
     </svg>
   );
 }
 
 function ChevronDownIcon() {
   return (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
       <path d="m6 9 6 6 6-6" />
     </svg>
   );
@@ -321,16 +371,16 @@ function MapPinIcon() {
   return (
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" />
-      <circle cx="12" cy="10" r="2.6" />
+      <circle cx="12" cy="10" r="2.4" />
     </svg>
   );
 }
 
 function TodayIcon() {
   return (
-    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="4" width="18" height="17" rx="2" />
-      <path d="M16 2v4M8 2v4M3 10h18M8.5 15.5l2.3 2.3 4.7-5" />
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4.5" width="18" height="16.5" rx="2.5" />
+      <path d="M3.8 9.2h16.4M8 2.8v3.4M16 2.8v3.4M8.5 15l2.4 2.4 4.7-5" />
     </svg>
   );
 }
@@ -338,8 +388,9 @@ function TodayIcon() {
 function CalculatorIcon() {
   return (
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="4" y="2.5" width="16" height="19" rx="2" />
-      <path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01" />
+      <rect x="4" y="2.8" width="16" height="18.4" rx="2.4" />
+      <rect x="7" y="6" width="10" height="3.5" rx="1" />
+      <path d="M8.4 13h.01M12 13h.01M15.6 13h.01M8.4 17h.01M12 17h.01M15.6 17h.01" />
     </svg>
   );
 }
@@ -421,14 +472,16 @@ function ContinuousCalendar({
   const rangeRef = useRef(range);
   rangeRef.current = range;
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const pendingTargetRef = useRef<{ serial: number; smooth: boolean } | null>(null);
+  const pendingTargetRef = useRef<{ serial: number; smooth: boolean; offsetRows: number } | null>(null);
   const pendingRestoreRef = useRef<{ serial: number; offset: number } | null>(null);
   const firstTargetRef = useRef(true);
   const rafRef = useRef<number | null>(null);
   const wheelRafRef = useRef<number | null>(null);
   const wheelTargetRef = useRef<number | null>(null);
   const lastWheelAtRef = useRef(0);
+  const lastWheelFrameAtRef = useRef(0);
   const lastVisibleRef = useRef<number | null>(null);
+  const smoothUnlockRef = useRef<number | null>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const weekOrder = weekStart === 1 ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6];
   const weeks = useMemo(() => buildContinuousWeeks(range, weekStart), [range, weekStart]);
@@ -446,6 +499,10 @@ function ContinuousCalendar({
     return Math.max(0, contentTopOf(container, node) - headerHeight);
   }, [contentTopOf]);
 
+  const rowHeightOf = useCallback((container: HTMLDivElement): number => {
+    return container.querySelector<HTMLElement>('[role="row"]')?.getBoundingClientRect().height ?? 84;
+  }, []);
+
   const stopWheelAnimation = useCallback((): void => {
     wheelTargetRef.current = null;
     if (wheelRafRef.current !== null) {
@@ -455,49 +512,61 @@ function ContinuousCalendar({
   }, []);
 
   const animateWheel = useCallback((): void => {
-    const step = (): void => {
+    lastWheelFrameAtRef.current = performance.now();
+    const step = (now: number): void => {
       const container = containerRef.current;
       const target = wheelTargetRef.current;
       if (!container || target === null) {
         wheelRafRef.current = null;
         return;
       }
+      const nowMs = performance.now();
+      const dt = Math.min(48, Math.max(8, now - lastWheelFrameAtRef.current));
+      lastWheelFrameAtRef.current = nowMs;
       const diff = target - container.scrollTop;
-      if (Math.abs(diff) < 0.6 || performance.now() - lastWheelAtRef.current > 600) {
+      if (Math.abs(diff) < 0.35 || nowMs - lastWheelAtRef.current > 800) {
         container.scrollTop = target;
         wheelTargetRef.current = null;
         wheelRafRef.current = null;
         return;
       }
-      container.scrollTop += diff * 0.24;
+      const factor = 1 - Math.exp(-dt / 112);
+      container.scrollTop += diff * factor;
       wheelRafRef.current = requestAnimationFrame(step);
     };
     wheelRafRef.current = requestAnimationFrame(step);
   }, []);
 
-  const scrollToSerial = useCallback((serial: number, smooth: boolean): void => {
+  const scrollToSerial = useCallback((serial: number, smooth: boolean, offsetRows = 0): void => {
     const container = containerRef.current;
     const node = getMonthNode(serial);
     if (!container || !node) return;
     stopWheelAnimation();
-    const top = scrollTopOfNode(container, node);
+    const max = Math.max(0, container.scrollHeight - container.clientHeight);
+    const top = Math.max(0, Math.min(max, scrollTopOfNode(container, node) - rowHeightOf(container) * Math.max(0, offsetRows)));
     if (smooth) container.scrollTo({ top, behavior: "smooth" });
     else container.scrollTop = top;
-  }, [getMonthNode, scrollTopOfNode, stopWheelAnimation]);
+  }, [getMonthNode, rowHeightOf, scrollTopOfNode, stopWheelAnimation]);
 
   useLayoutEffect(() => {
+    if (smoothUnlockRef.current !== null) {
+      window.clearTimeout(smoothUnlockRef.current);
+      smoothUnlockRef.current = null;
+    }
+    pendingTargetRef.current = null;
     const serial = clampMonthSerial(monthSerial(scrollTarget.year, scrollTarget.month));
     const smooth = firstTargetRef.current ? false : scrollTarget.smooth;
+    const offsetRows = Math.max(0, scrollTarget.offsetRows ?? 0);
     firstTargetRef.current = false;
     stopWheelAnimation();
     const currentRange = rangeRef.current;
     const nearStart = serial - currentRange.start <= 2 && currentRange.start > MIN_MONTH_SERIAL;
     const nearEnd = currentRange.end - serial <= 2 && currentRange.end < MAX_MONTH_SERIAL;
     if (serial < currentRange.start || serial > currentRange.end || nearStart || nearEnd) {
-      pendingTargetRef.current = { serial, smooth };
+      pendingTargetRef.current = { serial, smooth, offsetRows };
       setRange(centeredMonthRange(serial));
     } else {
-      scrollToSerial(serial, smooth);
+      scrollToSerial(serial, smooth, offsetRows);
     }
   }, [scrollTarget, scrollToSerial, stopWheelAnimation]);
 
@@ -515,7 +584,7 @@ function ContinuousCalendar({
         container.scrollTop = Math.max(0, nextTop);
         // 范围重排后只保留一个滚轮步长的惯性，避免把边界动量带进新区间一路滚到 2100 年。
         if (previousTarget !== null) {
-          const remaining = Math.max(-120, Math.min(120, previousTarget - previousScrollTop));
+          const remaining = Math.max(-160, Math.min(160, previousTarget - previousScrollTop));
           const max = Math.max(0, container.scrollHeight - container.clientHeight);
           const nextTarget = Math.min(max, Math.max(0, container.scrollTop + remaining));
           if (Math.abs(nextTarget - container.scrollTop) < 0.6) {
@@ -532,15 +601,27 @@ function ContinuousCalendar({
     }
     const pending = pendingTargetRef.current;
     if (!pending) return;
-    pendingTargetRef.current = null;
     const node = getMonthNode(pending.serial);
-    if (node) {
-      stopWheelAnimation();
-      const top = scrollTopOfNode(container, node);
-      if (pending.smooth) container.scrollTo({ top, behavior: "smooth" });
-      else container.scrollTop = top;
+    if (!node) {
+      pendingTargetRef.current = null;
+      return;
     }
-  }, [range.start, range.end, getMonthNode, contentTopOf, scrollTopOfNode, stopWheelAnimation, animateWheel]);
+    stopWheelAnimation();
+    const max = Math.max(0, container.scrollHeight - container.clientHeight);
+    const top = Math.max(0, Math.min(max, scrollTopOfNode(container, node) - rowHeightOf(container) * pending.offsetRows));
+    if (pending.smooth) {
+      container.scrollTo({ top, behavior: "smooth" });
+      if (smoothUnlockRef.current !== null) window.clearTimeout(smoothUnlockRef.current);
+      smoothUnlockRef.current = window.setTimeout(() => {
+        smoothUnlockRef.current = null;
+        pendingTargetRef.current = null;
+        container.dispatchEvent(new Event("scroll"));
+      }, 700);
+    } else {
+      pendingTargetRef.current = null;
+      container.scrollTop = top;
+    }
+  }, [range.start, range.end, getMonthNode, contentTopOf, rowHeightOf, scrollTopOfNode, stopWheelAnimation, animateWheel]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -548,6 +629,13 @@ function ContinuousCalendar({
     const handleWheel = (event: WheelEvent): void => {
       if (event.ctrlKey) return;
       event.preventDefault();
+      if (pendingTargetRef.current) {
+        pendingTargetRef.current = null;
+        if (smoothUnlockRef.current !== null) {
+          window.clearTimeout(smoothUnlockRef.current);
+          smoothUnlockRef.current = null;
+        }
+      }
       const max = Math.max(0, container.scrollHeight - container.clientHeight);
       const base = wheelTargetRef.current ?? container.scrollTop;
       let delta = event.deltaY;
@@ -567,6 +655,7 @@ function ContinuousCalendar({
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (smoothUnlockRef.current !== null) window.clearTimeout(smoothUnlockRef.current);
     };
   }, []);
 
@@ -580,7 +669,7 @@ function ContinuousCalendar({
       const nodes = Array.from(container.querySelectorAll<HTMLElement>("[data-serial]"));
       if (nodes.length === 0) return;
       let visible = currentRange.start;
-      const threshold = container.scrollTop + 8;
+      const threshold = container.scrollTop + rowHeightOf(container) + 8;
       for (const node of nodes) {
         if (scrollTopOfNode(container, node) <= threshold) visible = Number(node.dataset.serial);
         else break;
@@ -643,7 +732,7 @@ function ContinuousCalendar({
           }}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
-          className="relative mx-2 mb-2 h-[min(74vh,740px)] min-h-[520px] touch-pan-y overflow-y-auto overscroll-contain rounded-large border border-dashed border-default-200 bg-content1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-default-300 [&::-webkit-scrollbar-track]:bg-transparent"
+          className="relative mx-2 mb-2 h-[604px] min-h-[420px] max-h-[calc(100vh-180px)] touch-pan-y overflow-y-auto overscroll-contain rounded-large border border-dashed border-default-200 bg-content1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-default-300 [&::-webkit-scrollbar-track]:bg-transparent"
         >
           <div
             data-weekday-header
@@ -660,12 +749,17 @@ function ContinuousCalendar({
           </div>
 
           <div role="grid" aria-label={`${initialYear}年${initialMonth}月连续日历`}>
-            {weeks.map((week, rowIndex) => (
+            {weeks.map((week, rowIndex) => {
+              const endedIndex = week.days.findIndex(
+                day => isValidDateParts(day) && day.day === daysInMonth(day.year, day.month),
+              );
+              const endedMonth = endedIndex >= 0 ? week.days[endedIndex].month : undefined;
+              return (
               <div
                 key={week.key}
                 data-serial={week.anchorSerial}
                 role="row"
-                className="grid grid-cols-7"
+                className="relative grid grid-cols-7"
               >
                 {week.days.map((parts, col) => {
                   if (!isValidDateParts(parts)) {
@@ -687,7 +781,6 @@ function ContinuousCalendar({
                   const isSelected = info.key === selectedKey;
                   const isToday = info.key === todayKey;
                   const isTripPicked = tripSelection.has(info.key);
-                  const isMonthStart = parts.day === 1;
                   const dashedBorder = `${col < 6 ? "border-r" : ""} ${rowIndex < weeks.length - 1 ? "border-b" : ""} border-dashed border-default-200`;
 
                   return (
@@ -708,23 +801,19 @@ function ContinuousCalendar({
                       onMouseEnter={event => onDateHoverStart(info.key, event)}
                       onMouseMove={onDateHoverMove}
                       onMouseLeave={onDateHoverEnd}
-                      className={`relative flex min-h-[82px] min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-center transition-colors focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${dashedBorder} ${
+                      className={`relative flex min-h-[82px] min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-center transition-colors hover:bg-default-100/70 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${dashedBorder} ${
+                        isTripPicked ? "bg-primary-100/55 dark:bg-primary-50/15" : monthTintClass(info.month)
+                      } ${
                         isTripPicked
-                          ? "bg-primary-100/70 ring-2 ring-inset ring-primary/60 dark:bg-primary-50/15"
+                          ? "ring-2 ring-inset ring-primary/60"
                           : isSelected
-                            ? "bg-primary-50 dark:bg-primary-50/10"
+                            ? "ring-1 ring-inset ring-primary/45"
                             : isToday
-                              ? "bg-primary-50/45 dark:bg-primary-50/5"
-                              : "bg-transparent hover:bg-default-100/70"
+                              ? "ring-1 ring-inset ring-primary/25"
+                              : ""
                       } ${tripMode ? "cursor-crosshair" : ""}`}
                     >
-                      {isMonthStart && (
-                        <span className="absolute left-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-px text-[9px] font-semibold leading-3 text-primary">
-                          {parts.month}月
-                          {noteDot && <span aria-hidden="true" className="h-1 w-1 rounded-full bg-primary" />}
-                        </span>
-                      )}
-                      {!isMonthStart && noteDot && (
+                      {noteDot && (
                         <span aria-hidden="true" className="absolute left-1.5 top-2 h-1.5 w-1.5 rounded-full bg-primary" />
                       )}
                       {info.holiday && (
@@ -741,9 +830,9 @@ function ContinuousCalendar({
                       <span
                         className={`flex h-8 w-8 items-center justify-center rounded-full text-[15px] font-semibold tabular-nums ${
                           isSelected
-                            ? "bg-primary text-primary-foreground"
+                            ? "bg-primary text-primary-foreground shadow-sm"
                             : isToday
-                              ? "bg-primary-100 text-primary"
+                              ? "bg-content1 text-primary ring-2 ring-primary/55"
                               : info.isWeekend
                                 ? "text-danger"
                                 : "text-foreground"
@@ -766,9 +855,20 @@ function ContinuousCalendar({
                     </button>
                   );
                 })}
+                {endedMonth !== undefined && (
+                  <span
+                    aria-hidden="true"
+                    style={{ right: `calc(${((6 - endedIndex) / 7) * 100}% + 8px)` }}
+                    className={`pointer-events-none absolute bottom-1 z-10 select-none text-[26px] font-bold leading-none tracking-tight sm:text-[32px] ${monthWatermarkClass(endedMonth)}`}
+                  >
+                    {endedMonth}月
+                  </span>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
+          <div className="h-12" aria-hidden="true" />
         </div>
       </CardBody>
     </Card>
@@ -932,9 +1032,10 @@ function MiniMonth({
   weekStart: WeekStart;
   marks: Marks;
   onSelectDay: (parts: DateParts) => void;
-  onOpenMonth: (month: number) => void;
+  onOpenMonth: (year: number, month: number) => void;
 }) {
   const selectedKey = formatDateKey(selected.year, selected.month, selected.day);
+  const isTodayMonth = todayKey.slice(0, 7) === `${year}-${String(month).padStart(2, "0")}`;
   const terms = useMemo(() => getMonthSolarTerms(year, month), [year, month]);
   const weekOrder = weekStart === 1 ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6];
   const firstWeekday = weekDayOf({ year, month, day: 1 });
@@ -943,14 +1044,14 @@ function MiniMonth({
   const cells: Array<CalendarDay | null> = [];
   for (let index = 0; index < lead; index += 1) cells.push(null);
   for (let day = 1; day <= total; day += 1) cells.push(getCalendarDay(year, month, day));
-  while (cells.length % 7 !== 0) cells.push(null);
+  while (cells.length < 42) cells.push(null);
 
   return (
-    <Card className="border border-dashed border-default-300 shadow-none">
+    <Card className={`h-full border border-dashed shadow-none ${isTodayMonth ? "border-primary/40 bg-content1/85 ring-1 ring-primary/15" : "border-default-300 bg-content1/75"}`}>
       <CardBody className="gap-2 p-3">
         <button
           type="button"
-          onClick={() => onOpenMonth(month)}
+          onClick={() => onOpenMonth(year, month)}
           className="group flex w-full items-center justify-between gap-2 rounded-small px-1 py-0.5 text-left transition-colors hover:bg-default-100"
         >
           <span className="flex min-w-0 items-baseline gap-2">
@@ -968,7 +1069,7 @@ function MiniMonth({
             </span>
           ))}
         </div>
-        <div className="grid grid-cols-7 gap-0.5">
+        <div className="grid grid-cols-7 grid-rows-6 gap-0.5">
           {cells.map((info, index) => {
             if (!info) return <span key={`empty-${month}-${index}`} className="h-10" />;
             const isSelected = info.key === selectedKey;
@@ -981,7 +1082,7 @@ function MiniMonth({
                 type="button"
                 onClick={() => onSelectDay({ year: info.year, month: info.month, day: info.day })}
                 className={`relative flex h-10 min-w-0 flex-col items-center justify-center gap-0.5 rounded-small px-0.5 transition-colors hover:bg-default-100 ${
-                  isSelected ? "bg-primary-50 dark:bg-primary-50/10" : isToday ? "bg-primary-50/40" : ""
+                  isSelected ? "ring-1 ring-inset ring-primary/45" : isToday ? "ring-1 ring-inset ring-primary/25" : ""
                 }`}
               >
                 {hasMark && <span aria-hidden="true" className="absolute left-1 top-1 h-1 w-1 rounded-full bg-primary" />}
@@ -999,9 +1100,9 @@ function MiniMonth({
                 <span
                   className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-medium tabular-nums ${
                     isSelected
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-primary text-primary-foreground shadow-sm"
                       : isToday
-                        ? "bg-primary-100 text-primary"
+                        ? "bg-content1 text-primary ring-2 ring-primary/55"
                         : info.isWeekend
                           ? "text-danger"
                           : "text-foreground"
@@ -1021,7 +1122,17 @@ function MiniMonth({
   );
 }
 
-function YearCalendar({
+type YearSectionProps = {
+  year: number;
+  selected: DateParts;
+  todayKey: string;
+  weekStart: WeekStart;
+  marks: Marks;
+  onSelectDay: (parts: DateParts) => void;
+  onOpenMonth: (year: number, month: number) => void;
+};
+
+function YearSection({
   year,
   selected,
   todayKey,
@@ -1029,56 +1140,45 @@ function YearCalendar({
   marks,
   onSelectDay,
   onOpenMonth,
-}: {
-  year: number;
-  selected: DateParts;
-  todayKey: string;
-  weekStart: WeekStart;
-  marks: Marks;
-  onSelectDay: (parts: DateParts) => void;
-  onOpenMonth: (month: number) => void;
-}) {
+}: YearSectionProps) {
   const highlights = useMemo(() => getYearHighlights(year), [year]);
+  const sectionTint = year % 2 === 0
+    ? "bg-sky-50/40 dark:bg-sky-400/[0.025]"
+    : "bg-amber-50/35 dark:bg-amber-400/[0.02]";
+
   return (
-    <Card className="border border-default-200 shadow-sm">
-      <CardBody className="gap-4 p-3 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-bold">{year}年全年</h2>
-            <p className="mt-0.5 text-xs text-default-500">农历、节气与节日节点</p>
-          </div>
-          <Chip size="sm" variant="flat">12 个月</Chip>
+    <section
+      data-year={year}
+      className={`relative rounded-large border border-default-200/70 p-2 sm:p-3 ${sectionTint}`}
+    >
+      <div className="sticky top-0 z-20 mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-medium border border-default-200/60 bg-content1/85 px-3 py-2 shadow-sm backdrop-blur-md">
+        <h2 className="text-lg font-bold tabular-nums">{year}年</h2>
+        <Chip size="sm" variant="flat">12 个月</Chip>
+        <span className="text-xs text-default-500">农历、节气与重要节日节点</span>
+      </div>
+      {highlights.length > 0 && (
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          {highlights.map(item => (
+            <button
+              key={`${item.key}-${item.label}`}
+              type="button"
+              onClick={() => {
+                const parts = parseDateKey(item.key);
+                if (parts) onSelectDay(parts);
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-primary/20 bg-content1/70 px-2 py-0.5 text-[11px] text-primary-700 transition-colors hover:border-primary hover:bg-primary-100 dark:border-primary/20 dark:bg-primary/10 dark:text-primary-300"
+            >
+              <span className="font-semibold">{item.label}</span>
+              <span className="tabular-nums opacity-75">{item.month}/{item.day}</span>
+              <span className="opacity-60">{item.lunar}</span>
+            </button>
+          ))}
         </div>
-        {highlights.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {highlights.map(item => (
-              <button
-                key={`${item.key}-${item.label}`}
-                type="button"
-                onClick={() => {
-                  const parts = parseDateKey(item.key);
-                  if (parts) onSelectDay(parts);
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-primary/20 bg-primary-50/60 px-2 py-0.5 text-[11px] text-primary-700 transition-colors hover:border-primary hover:bg-primary-100 dark:border-primary/20 dark:bg-primary/10 dark:text-primary-300"
-              >
-                <span className="font-semibold">{item.label}</span>
-                <span className="tabular-nums opacity-75">{item.month}/{item.day}</span>
-                <span className="opacity-60">{item.lunar}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-default-500">
-          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary" /> 选中 / 备忘</span>
-          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-success-500" /> 节气</span>
-          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary-400" /> 节日</span>
-          <span className="inline-flex items-center gap-1"><span className="rounded bg-danger-50 px-1 text-[10px] font-semibold text-danger-600 dark:bg-danger-50/20">休</span> 放假</span>
-          <span className="inline-flex items-center gap-1"><span className="rounded bg-warning-100 px-1 text-[10px] font-semibold text-warning-700 dark:bg-warning-50/20">班</span> 调休</span>
-        </div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 12 }, (_, index) => index + 1).map(month => (
+      )}
+      <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 12 }, (_, index) => index + 1).map(month => (
+          <div key={month} data-year-month={`${year}-${month}`}>
             <MiniMonth
-              key={month}
               year={year}
               month={month}
               selected={selected}
@@ -1088,7 +1188,194 @@ function YearCalendar({
               onSelectDay={onSelectDay}
               onOpenMonth={onOpenMonth}
             />
-          ))}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ContinuousYearCalendar({
+  initialYear,
+  selected,
+  todayKey,
+  weekStart,
+  marks,
+  scrollTarget,
+  onVisibleYearChange,
+  onSelectDay,
+  onOpenMonth,
+}: {
+  initialYear: number;
+  selected: DateParts;
+  todayKey: string;
+  weekStart: WeekStart;
+  marks: Marks;
+  scrollTarget: YearScrollTarget;
+  onVisibleYearChange: (year: number) => void;
+  onSelectDay: (parts: DateParts) => void;
+  onOpenMonth: (year: number, month: number) => void;
+}) {
+  const [range, setRange] = useState<YearRange>(() => centeredYearRange(initialYear));
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const pendingRestoreRef = useRef<{ year: number; offset: number } | null>(null);
+  const pendingTargetRef = useRef<{ year: number; month?: number; smooth: boolean } | null>(null);
+  const firstTargetRef = useRef(true);
+  const rafRef = useRef<number | null>(null);
+  const smoothUnlockRef = useRef<number | null>(null);
+  const lastVisibleYearRef = useRef<number | null>(null);
+
+  const getYearNode = useCallback((year: number): HTMLElement | null => {
+    return containerRef.current?.querySelector<HTMLElement>(`[data-year="${year}"]`) ?? null;
+  }, []);
+
+  const getMonthNode = useCallback((year: number, month: number): HTMLElement | null => {
+    return containerRef.current?.querySelector<HTMLElement>(`[data-year-month="${year}-${month}"]`) ?? null;
+  }, []);
+
+  const contentTopOf = useCallback((container: HTMLDivElement, node: HTMLElement): number => {
+    return container.scrollTop + node.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  }, []);
+
+  const scrollToTarget = useCallback((target: { year: number; month?: number }, smooth: boolean): void => {
+    const container = containerRef.current;
+    const yearNode = getYearNode(target.year);
+    if (!container || !yearNode) return;
+    let top = contentTopOf(container, yearNode);
+    if (target.month !== undefined) {
+      const monthNode = getMonthNode(target.year, target.month);
+      if (monthNode) top = Math.max(top, contentTopOf(container, monthNode) - 52);
+    }
+    const max = Math.max(0, container.scrollHeight - container.clientHeight);
+    const clampedTop = Math.min(max, Math.max(0, top));
+    if (smooth) container.scrollTo({ top: clampedTop, behavior: "smooth" });
+    else container.scrollTop = clampedTop;
+  }, [contentTopOf, getMonthNode, getYearNode]);
+
+  useLayoutEffect(() => {
+    if (smoothUnlockRef.current !== null) {
+      window.clearTimeout(smoothUnlockRef.current);
+      smoothUnlockRef.current = null;
+    }
+    pendingTargetRef.current = null;
+    const targetYear = Math.min(MAX_YEAR, Math.max(MIN_YEAR, Math.trunc(scrollTarget.year)));
+    const smooth = firstTargetRef.current ? false : scrollTarget.smooth;
+    firstTargetRef.current = false;
+    const currentRange = rangeRef.current;
+    const nearStart = targetYear - currentRange.start <= 1 && currentRange.start > MIN_YEAR;
+    const nearEnd = currentRange.end - targetYear <= 1 && currentRange.end < MAX_YEAR;
+    if (targetYear < currentRange.start || targetYear > currentRange.end || nearStart || nearEnd) {
+      pendingTargetRef.current = { year: targetYear, month: scrollTarget.month, smooth };
+      setRange(centeredYearRange(targetYear));
+    } else {
+      scrollToTarget({ year: targetYear, month: scrollTarget.month }, smooth);
+    }
+  }, [scrollTarget, scrollToTarget]);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const restore = pendingRestoreRef.current;
+    if (restore) {
+      pendingRestoreRef.current = null;
+      const node = getYearNode(restore.year);
+      if (node) container.scrollTop = Math.max(0, contentTopOf(container, node) + restore.offset);
+      return;
+    }
+    const pending = pendingTargetRef.current;
+    if (!pending) return;
+    if (pending.smooth) {
+      scrollToTarget({ year: pending.year, month: pending.month }, true);
+      if (smoothUnlockRef.current !== null) window.clearTimeout(smoothUnlockRef.current);
+      smoothUnlockRef.current = window.setTimeout(() => {
+        smoothUnlockRef.current = null;
+        pendingTargetRef.current = null;
+        container.dispatchEvent(new Event("scroll"));
+      }, 700);
+    } else {
+      pendingTargetRef.current = null;
+      scrollToTarget({ year: pending.year, month: pending.month }, false);
+    }
+  }, [range.start, range.end, contentTopOf, getYearNode, scrollToTarget]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (smoothUnlockRef.current !== null) window.clearTimeout(smoothUnlockRef.current);
+    };
+  }, []);
+
+  function handleScroll(): void {
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const container = containerRef.current;
+      if (!container || pendingRestoreRef.current || pendingTargetRef.current) return;
+      const currentRange = rangeRef.current;
+      const nodes = Array.from(container.querySelectorAll<HTMLElement>("[data-year]"));
+      if (nodes.length === 0) return;
+      const threshold = container.scrollTop + 8;
+      let visible = currentRange.start;
+      for (const node of nodes) {
+        if (contentTopOf(container, node) <= threshold) visible = Number(node.dataset.year);
+        else break;
+      }
+      if (visible !== lastVisibleYearRef.current) {
+        lastVisibleYearRef.current = visible;
+        onVisibleYearChange(visible);
+      }
+      const nearStart = visible - currentRange.start <= 1 && currentRange.start > MIN_YEAR;
+      const nearEnd = currentRange.end - visible <= 1 && currentRange.end < MAX_YEAR;
+      if (nearStart || nearEnd) {
+        const node = getYearNode(visible);
+        const nextRange = centeredYearRange(visible);
+        if (node && (nextRange.start !== currentRange.start || nextRange.end !== currentRange.end)) {
+          pendingRestoreRef.current = { year: visible, offset: container.scrollTop - contentTopOf(container, node) };
+          setRange(nextRange);
+        }
+      }
+    });
+  }
+
+  const years = useMemo(
+    () => Array.from({ length: range.end - range.start + 1 }, (_, index) => range.start + index),
+    [range.start, range.end],
+  );
+
+  return (
+    <Card className="min-w-0 border border-default-200 shadow-sm">
+      <CardBody className="gap-0 p-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-2 pt-3 text-[11px] text-default-500">
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary" /> 选中 / 备忘</span>
+          <span className="inline-flex items-center gap-1"><span className="rounded bg-danger-50 px-1 text-[10px] font-semibold text-danger-600 dark:bg-danger-50/20">休</span> 放假</span>
+          <span className="inline-flex items-center gap-1"><span className="rounded bg-warning-100 px-1 text-[10px] font-semibold text-warning-700 dark:bg-warning-50/20">班</span> 调休</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-success-500" /> 节气</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-primary-400" /> 节日</span>
+        </div>
+        <div
+          ref={containerRef}
+          role="region"
+          tabIndex={0}
+          aria-label="万年历年历连续滚动"
+          onScroll={handleScroll}
+          className="relative mx-2 mb-2 h-[min(78vh,820px)] min-h-[520px] touch-pan-y overflow-y-auto overscroll-contain rounded-large border border-dashed border-default-200 bg-content1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-default-300 [&::-webkit-scrollbar-track]:bg-transparent"
+        >
+          <div className="flex flex-col gap-3 p-2 pb-16">
+            {years.map(year => (
+              <YearSection
+                key={year}
+                year={year}
+                selected={selected}
+                todayKey={todayKey}
+                weekStart={weekStart}
+                marks={marks}
+                onSelectDay={onSelectDay}
+                onOpenMonth={onOpenMonth}
+              />
+            ))}
+          </div>
         </div>
       </CardBody>
     </Card>
@@ -1602,18 +1889,6 @@ function DayDetailCard({
           </p>
         </section>
 
-        <section>
-          <h3 className="mb-2 text-sm font-semibold">吉神方位</h3>
-          <div className="grid grid-cols-5 gap-1.5">
-            {detail.positions.map(position => (
-              <div key={position.label} className="rounded-medium bg-default-100 px-1 py-2 text-center">
-                <p className="text-[10px] text-default-500">{position.label}</p>
-                <p className="mt-0.5 truncate text-xs font-semibold" title={position.value}>{position.value || "—"}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
         <section className="grid gap-3 sm:grid-cols-2">
           <div>
             <h3 className="mb-1.5 text-xs font-semibold text-success-700 dark:text-success-300">吉神宜趋</h3>
@@ -1686,6 +1961,10 @@ export default function PerpetualCalendar() {
   const hoverTooltipRef = useRef<HTMLDivElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget>(() => {
+    const now = todayParts();
+    return { year: now.year, month: now.month, nonce: 0, smooth: false };
+  });
+  const [yearScrollTarget, setYearScrollTarget] = useState<YearScrollTarget>(() => {
     const now = todayParts();
     return { year: now.year, month: now.month, nonce: 0, smooth: false };
   });
@@ -1827,13 +2106,13 @@ export default function PerpetualCalendar() {
     setScrollTarget(prev => ({ year: next.year, month: next.month, nonce: prev.nonce + 1, smooth: true }));
   }
 
-  function jumpToMonth(month: number): void {
-    const next = clampDate({ year: viewYear, month, day: selected.day });
+  function jumpToMonth(year: number, month: number): void {
+    const next = clampDate({ year, month, day: selected.day });
     setSelected(next);
     setViewYear(next.year);
     setViewMonth(next.month);
     setViewMode("month");
-    setScrollTarget(prev => ({ year: next.year, month: next.month, nonce: prev.nonce + 1, smooth: false }));
+    setScrollTarget(prev => ({ year: next.year, month: next.month, nonce: prev.nonce + 1, smooth: false, offsetRows: 1 }));
   }
 
   function navigateMonth(delta: number): void {
@@ -1846,10 +2125,8 @@ export default function PerpetualCalendar() {
     const year = viewYear + delta;
     if (year < MIN_YEAR || year > MAX_YEAR) return;
     if (viewMode === "year") {
-      const next = clampDate({ year, month: viewMonth, day: selected.day });
-      setSelected(next);
       setViewYear(year);
-      setViewMonth(next.month);
+      setYearScrollTarget(prev => ({ year, nonce: prev.nonce + 1, smooth: true }));
       return;
     }
     scrollToMonth(year, viewMonth, true);
@@ -1859,7 +2136,12 @@ export default function PerpetualCalendar() {
     setViewMode(mode);
     if (mode === "month") {
       setScrollTarget(prev => ({ year: viewYear, month: viewMonth, nonce: prev.nonce + 1, smooth: false }));
+      return;
     }
+    const now = todayParts();
+    setViewYear(now.year);
+    setViewMonth(now.month);
+    setYearScrollTarget(prev => ({ year: now.year, month: now.month, nonce: prev.nonce + 1, smooth: false }));
   }
 
   function goToday(): void {
@@ -1868,12 +2150,20 @@ export default function PerpetualCalendar() {
     setSelected(now);
     setViewYear(now.year);
     setViewMonth(now.month);
-    setScrollTarget(prev => ({ year: now.year, month: now.month, nonce: prev.nonce + 1, smooth: true }));
+    if (viewMode === "year") {
+      setYearScrollTarget(prev => ({ year: now.year, month: now.month, nonce: prev.nonce + 1, smooth: true }));
+    } else {
+      setScrollTarget(prev => ({ year: now.year, month: now.month, nonce: prev.nonce + 1, smooth: true }));
+    }
   }
 
   function handleVisibleMonthChange(year: number, month: number): void {
     setViewYear(year);
     setViewMonth(month);
+  }
+
+  function handleVisibleYearChange(year: number): void {
+    setViewYear(year);
   }
 
   function changeWeekStart(value: WeekStart): void {
@@ -2043,19 +2333,26 @@ export default function PerpetualCalendar() {
 
   function editContextNote(): void {
     if (!contextMenu) return;
+    const parts = parseDateKey(contextMenu.key);
+    const switchToMonth = viewMode === "year" && parts !== null;
     setContextMenu(null);
+    if (switchToMonth && parts) {
+      setSelected(parts);
+      setViewYear(parts.year);
+      setViewMonth(parts.month);
+      setViewMode("month");
+      setScrollTarget(prev => ({ year: parts.year, month: parts.month, nonce: prev.nonce + 1, smooth: false }));
+    }
     window.setTimeout(() => {
       const input = document.getElementById("day-memo-input") as HTMLTextAreaElement | null;
       if (!input) return;
       input.focus();
       if (window.innerWidth < 1280) input.scrollIntoView({ block: "center", behavior: "smooth" });
-    }, 30);
+    }, switchToMonth ? 120 : 30);
   }
 
   const contextParts = contextMenu ? parseDateKey(contextMenu.key) : null;
   const contextInfo = contextParts ? getCalendarDay(contextParts.year, contextParts.month, contextParts.day) : null;
-  const hoverParts = hoverPreview ? parseDateKey(hoverPreview.key) : null;
-  const hoverInfo = hoverParts ? getCalendarDay(hoverParts.year, hoverParts.month, hoverParts.day) : null;
   const hoverMark = hoverPreview ? marks[hoverPreview.key] : undefined;
 
   return (
@@ -2113,23 +2410,33 @@ export default function PerpetualCalendar() {
               </div>
             </div>
 
-            <div className="flex items-center gap-1 rounded-medium bg-default-100 p-0.5">
-              <Button
-                size="sm"
-                variant={viewMode === "month" ? "solid" : "light"}
-                color={viewMode === "month" ? "primary" : "default"}
-                onPress={() => switchViewMode("month")}
+            <div className="inline-flex items-center rounded-medium bg-default-100 p-0.5" role="group" aria-label="切换月历或年历视图">
+              <button
+                type="button"
+                aria-pressed={viewMode === "month"}
+                onClick={() => switchViewMode("month")}
+                className={`inline-flex h-8 min-w-[68px] items-center justify-center gap-1.5 rounded-small px-3 text-xs font-medium transition-colors ${
+                  viewMode === "month"
+                    ? "bg-content1 text-foreground"
+                    : "text-default-500 hover:text-foreground"
+                }`}
               >
+                <CalendarIcon />
                 月历
-              </Button>
-              <Button
-                size="sm"
-                variant={viewMode === "year" ? "solid" : "light"}
-                color={viewMode === "year" ? "primary" : "default"}
-                onPress={() => switchViewMode("year")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === "year"}
+                onClick={() => switchViewMode("year")}
+                className={`inline-flex h-8 min-w-[68px] items-center justify-center gap-1.5 rounded-small px-3 text-xs font-medium transition-colors ${
+                  viewMode === "year"
+                    ? "bg-content1 text-foreground"
+                    : "text-default-500 hover:text-foreground"
+                }`}
               >
+                <YearViewIcon />
                 年历
-              </Button>
+              </button>
             </div>
           </div>
 
@@ -2153,6 +2460,20 @@ export default function PerpetualCalendar() {
             >
               日期工具
             </Button>
+            <Tooltip content="临时标注模式：多选日期并标记行程或地点">
+              <Button
+                size="sm"
+                variant={tripMode ? "solid" : "flat"}
+                color={tripMode ? "warning" : "default"}
+                className="h-9"
+                aria-label="临时标注模式"
+                aria-pressed={tripMode}
+                startContent={<MapPinIcon />}
+                onPress={toggleTripMode}
+              >
+                临时标注
+              </Button>
+            </Tooltip>
             <div className="inline-flex items-center rounded-medium border border-default-200 p-0.5 text-xs">
               <button
                 type="button"
@@ -2171,28 +2492,13 @@ export default function PerpetualCalendar() {
                 周一开头
               </button>
             </div>
-            <div className="ml-auto flex items-center gap-1">
-              <Tooltip content="临时备注模式：多选日期并标记行程或地点">
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant={tripMode ? "solid" : "flat"}
-                  color={tripMode ? "warning" : "default"}
-                  aria-label="临时备注模式"
-                  aria-pressed={tripMode}
-                  onPress={toggleTripMode}
-                >
-                  <MapPinIcon />
-                </Button>
-              </Tooltip>
-            </div>
           </div>
 
           {tripMode && (
             <div className="flex flex-wrap items-center gap-2 rounded-medium border border-warning-200 bg-warning-50/60 px-2.5 py-2 text-xs dark:border-warning-400/25 dark:bg-warning-400/10">
               <span className="inline-flex items-center gap-1 font-medium text-warning-700 dark:text-warning-300">
                 <MapPinIcon />
-                临时备注
+                临时标注
               </span>
               <span className="text-default-500">点击或右键选择日期 · 已选 {tripSelection.size} 天</span>
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -2241,26 +2547,39 @@ export default function PerpetualCalendar() {
 
       {viewMode === "month" ? (
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.82fr)]">
-          <ContinuousCalendar
-            initialYear={viewYear}
-            initialMonth={viewMonth}
-            selectedKey={selectedKey}
-            todayKey={todayKey}
-            weekStart={weekStart}
-            marks={marks}
-            tripMode={tripMode}
-            tripSelection={tripSelection}
-            scrollTarget={scrollTarget}
-            onSelect={selectDate}
-            onToggleTripSelection={toggleTripDate}
-            onVisibleMonthChange={handleVisibleMonthChange}
-            onSwipeMonth={navigateMonth}
-            onKeyDown={handleGridKeyDown}
-            onDateContextMenu={handleDateContextMenu}
-            onDateHoverStart={handleDateHoverStart}
-            onDateHoverMove={handleDateHoverMove}
-            onDateHoverEnd={handleDateHoverEnd}
-          />
+          <div className="relative min-w-0">
+            <ContinuousCalendar
+              initialYear={viewYear}
+              initialMonth={viewMonth}
+              selectedKey={selectedKey}
+              todayKey={todayKey}
+              weekStart={weekStart}
+              marks={marks}
+              tripMode={tripMode}
+              tripSelection={tripSelection}
+              scrollTarget={scrollTarget}
+              onSelect={selectDate}
+              onToggleTripSelection={toggleTripDate}
+              onVisibleMonthChange={handleVisibleMonthChange}
+              onSwipeMonth={navigateMonth}
+              onKeyDown={handleGridKeyDown}
+              onDateContextMenu={handleDateContextMenu}
+              onDateHoverStart={handleDateHoverStart}
+              onDateHoverMove={handleDateHoverMove}
+              onDateHoverEnd={handleDateHoverEnd}
+            />
+            <Button
+              size="sm"
+              color="primary"
+              radius="full"
+              aria-label="回到今日"
+              className="absolute bottom-4 right-4 z-30 h-10 gap-1.5 px-4 shadow-lg"
+              startContent={<TodayIcon />}
+              onPress={goToday}
+            >
+              今日
+            </Button>
+          </div>
           <div className="flex min-w-0 flex-col gap-4">
             <DayDetailCard
               detail={detail}
@@ -2277,42 +2596,31 @@ export default function PerpetualCalendar() {
           </div>
         </div>
       ) : (
-        <div className="flex min-w-0 flex-col gap-4">
-          <YearCalendar
-            year={viewYear}
+        <div className="relative min-w-0">
+          <ContinuousYearCalendar
+            initialYear={viewYear}
             selected={selected}
             todayKey={todayKey}
             weekStart={weekStart}
             marks={marks}
+            scrollTarget={yearScrollTarget}
+            onVisibleYearChange={handleVisibleYearChange}
             onSelectDay={selectDate}
             onOpenMonth={jumpToMonth}
           />
-          <DayDetailCard
-            detail={detail}
-            selected={selected}
-            today={today}
-            memo={memo}
-            tag={selectedTag}
-            trip={selectedTrip}
-            memoError={memoError}
-            onMemoChange={updateMemo}
-            onClearMemo={clearMemo}
-            onCopy={() => void handleCopySummary()}
-          />
+          <Button
+            size="sm"
+            color="primary"
+            radius="full"
+            aria-label="回到今日"
+            className="absolute bottom-4 right-4 z-30 h-10 gap-1.5 px-4 shadow-lg"
+            startContent={<TodayIcon />}
+            onPress={goToday}
+          >
+            今日
+          </Button>
         </div>
       )}
-
-      <Button
-        size="sm"
-        color="primary"
-        radius="full"
-        aria-label="回到今日"
-        className="fixed bottom-5 right-5 z-40 h-10 gap-1.5 px-4 shadow-lg sm:bottom-8 sm:right-8"
-        startContent={<TodayIcon />}
-        onPress={goToday}
-      >
-        今日
-      </Button>
 
       <Accordion variant="bordered">
         <AccordionItem
@@ -2323,11 +2631,11 @@ export default function PerpetualCalendar() {
         >
           <div className="flex flex-col gap-3 pb-2 text-sm leading-6 text-default-600">
             <div className="grid gap-2 sm:grid-cols-2">
-              <p><strong className="font-medium text-foreground">连续月历：</strong>在月历中滚动鼠标滚轮或滑动触摸板，可跨月份连续浏览；顶部年月会随滚动自动联动。</p>
+              <p><strong className="font-medium text-foreground">连续月历：</strong>在月历中滚动鼠标滚轮或滑动触摸板，可跨月份连续浏览；不同月份用浅色底纹与月底水印区分，顶部年月会随滚动自动联动。</p>
               <p><strong className="font-medium text-foreground">日期工具：</strong>点击顶部“日期工具”打开弹窗，可计算日期间隔、N 天后/前，或按农历日期跳转到公历。</p>
-              <p><strong className="font-medium text-foreground">本地标记：</strong>右键某一天可编辑备忘、添加标签或清除标记；在临时备注模式下可多选日期批量标注行程地点。</p>
+              <p><strong className="font-medium text-foreground">本地标记：</strong>右键某一天可编辑备忘、添加标签或清除标记；在临时标注模式下可多选日期批量标注行程地点。</p>
               <p><strong className="font-medium text-foreground">悬浮预览：</strong>鼠标在有备忘、标签或行程的日期上停留 1.5 秒，预览会跟随鼠标显示；移出日期即隐藏。</p>
-              <p><strong className="font-medium text-foreground">年视图：</strong>切换“年历”可查看全年农历、节气、传统节日与放假/调休节点。</p>
+              <p><strong className="font-medium text-foreground">年视图：</strong>切换“年历”后会聚焦今天所在月份，可像月历一样连续滚动浏览年份；不同年份使用浅色底纹区分。</p>
               <p><strong className="font-medium text-foreground">本地保存：</strong>备忘、标签和行程只保存在当前浏览器，不会上传服务器；清除浏览器数据后不会恢复。</p>
             </div>
             <p>键盘可用方向键切换日期，<code>PageUp</code> / <code>PageDown</code> 切换月份，<code>Home</code> 回到今日。日历范围为 1900–2100 年。</p>
@@ -2395,35 +2703,29 @@ export default function PerpetualCalendar() {
         </div>
       )}
 
-      {hoverPreview && hoverInfo && hoverMark && markHasContent(hoverMark) && (
+      {hoverPreview && hoverMark && markHasContent(hoverMark) && (
         <div
           ref={hoverTooltipRef}
           role="tooltip"
           style={{ left: hoverPosRef.current.x, top: hoverPosRef.current.y }}
-          className="pointer-events-none fixed z-50 w-[248px] animate-[calendar-pop_160ms_ease-out] rounded-large border border-default-200 bg-content1/95 p-3 shadow-xl backdrop-blur-md"
+          className="pointer-events-none fixed z-50 flex w-[248px] animate-[calendar-pop_160ms_ease-out] flex-col gap-2 rounded-large border border-default-200 bg-content1/95 p-3 shadow-xl backdrop-blur-md"
         >
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-xs font-semibold">
-              {hoverInfo.month}月{hoverInfo.day}日 · 周{WEEK_LABELS[hoverInfo.week]}
-            </span>
-            <span className="text-[10px] text-default-400">农历{hoverInfo.lunarMonth}月{hoverInfo.lunarDay}</span>
-          </div>
           {hoverMark.trip?.trim() && (
-            <div className="mt-2">
+            <div>
               <span className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-medium ${tripToneClass(hoverMark.trip.trim())}`}>
                 {hoverMark.trip.trim()}
               </span>
             </div>
           )}
           {hoverMark.tag?.trim() && (
-            <div className="mt-2">
+            <div>
               <span className="inline-block rounded border border-default-200 bg-default-100 px-1.5 py-0.5 text-[11px] text-default-600">
                 #{hoverMark.tag.trim()}
               </span>
             </div>
           )}
           {hoverMark.note?.trim() && (
-            <p className="mt-2 line-clamp-5 whitespace-pre-wrap text-xs leading-5 text-default-700 dark:text-default-300">
+            <p className="line-clamp-5 whitespace-pre-wrap text-xs leading-5 text-default-700 dark:text-default-300">
               {hoverMark.note.trim()}
             </p>
           )}
