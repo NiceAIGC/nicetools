@@ -27,6 +27,13 @@ services:
       DOC_SCAN_MAX_TEMPLATES: ${DOC_SCAN_MAX_TEMPLATES:-}
       CLOUD_NOTES_KEY: ${CLOUD_NOTES_KEY:-}
       CLOUD_NOTES_KEY_FILE: ${CLOUD_NOTES_KEY_FILE:-/app/keys/cloud-notes.key}
+      QW_API_HOST: ${QW_API_HOST:-}
+      QW_API_KEY: ${QW_API_KEY:-}
+      QW_KEY_ID: ${QW_KEY_ID:-}
+      QW_PROJECT_ID: ${QW_PROJECT_ID:-}
+      QW_DEVELOPER_ID: ${QW_DEVELOPER_ID:-}
+      QW_PRIVATE_KEY_FILE: ${QW_PRIVATE_KEY_FILE:-}
+      QW_MONTHLY_LIMIT: ${QW_MONTHLY_LIMIT:-45000}
     volumes:
       - data:/app/data
       - keys:/app/keys

@@ -18,7 +18,8 @@ func TestInitiallyPublicFrontendTools(t *testing.T) {
 		{"id":"data-masking","name":"Mask","description":"d","emoji":"x","category":"安全工具","tags":["脱敏"]},
 		{"id":"text-diff","name":"Diff","description":"d","emoji":"x","category":"文本工具","tags":["Diff"]},
 		{"id":"js-encrypt","name":"JS","description":"d","emoji":"x","category":"安全工具","tags":["JS"]},
-		{"id":"perpetual-calendar","name":"万年历","description":"d","emoji":"x","category":"效率工具","tags":["万年历"]}
+		{"id":"perpetual-calendar","name":"万年历","description":"d","emoji":"x","category":"效率工具","tags":["万年历"]},
+		{"id":"weather","name":"天气","description":"d","emoji":"x","category":"生活工具","tags":["天气"],"backend":true}
 	]`)
 	if err := os.WriteFile(catalog, data, 0600); err != nil {
 		t.Fatal(err)
@@ -32,7 +33,7 @@ func TestInitiallyPublicFrontendTools(t *testing.T) {
 	if err := db.Sync(catalog, "admin", "CorrectHorseBattery12!"); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"svg-preview", "two-factor", "data-masking", "text-diff", "js-encrypt", "perpetual-calendar"} {
+	for _, id := range []string{"svg-preview", "two-factor", "data-masking", "text-diff", "js-encrypt", "perpetual-calendar", "weather"} {
 		var tool model.Tool
 		if err := db.DB.First(&tool, "id = ?", id).Error; err != nil {
 			t.Fatal(err)

@@ -13,6 +13,13 @@ type Config struct {
 	DBPath, StaticDir, CatalogPath, AdminUsername, AdminPassword, PublicOrigin string
 	KimiOfficialAPIKey                                                         string
 	KimiOfficialKeyEncryption                                                  string
+	QWeatherAPIHost                                                            string
+	QWeatherAPIKey                                                             string
+	QWeatherKeyID                                                              string
+	QWeatherProjectID                                                          string
+	QWeatherDeveloperID                                                        string
+	QWeatherPrivateKeyFile                                                     string
+	QWeatherMonthlyLimit                                                       int
 	CookieSecure                                                               bool
 	// Standby：蓝绿并行部署时新实例以待命模式启动（不做重启恢复、不消费队列）。
 	Standby bool
@@ -29,6 +36,20 @@ func Load() (Config, error) {
 		PublicOrigin:              os.Getenv("PUBLIC_ORIGIN"),
 		KimiOfficialAPIKey:        strings.TrimSpace(os.Getenv("KIMI_OFFICIAL_API_KEY")),
 		KimiOfficialKeyEncryption: strings.TrimSpace(os.Getenv("KIMI_OFFICIAL_KEY_ENCRYPTION")),
+		QWeatherAPIHost:           strings.TrimSpace(os.Getenv("QW_API_HOST")),
+		QWeatherAPIKey:            strings.TrimSpace(os.Getenv("QW_API_KEY")),
+		QWeatherKeyID:             strings.TrimSpace(os.Getenv("QW_KEY_ID")),
+		QWeatherProjectID:         strings.TrimSpace(os.Getenv("QW_PROJECT_ID")),
+		QWeatherDeveloperID:       strings.TrimSpace(os.Getenv("QW_DEVELOPER_ID")),
+		QWeatherPrivateKeyFile:    strings.TrimSpace(os.Getenv("QW_PRIVATE_KEY_FILE")),
+		QWeatherMonthlyLimit:      45000,
+	}
+	if raw := strings.TrimSpace(os.Getenv("QW_MONTHLY_LIMIT")); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 {
+			return c, fmt.Errorf("QW_MONTHLY_LIMIT must be a positive integer")
+		}
+		c.QWeatherMonthlyLimit = limit
 	}
 	port, err := strconv.Atoi(c.Port)
 	if err != nil || port < 1 || port > 65535 {

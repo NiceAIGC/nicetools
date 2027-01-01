@@ -168,6 +168,16 @@ const ICONS: Record<string, ReactNode> = {
       <circle cx="15.8" cy="16.4" r="1.1" fill="#3B82F6" />
     </>
   ),
+  weather: (
+    <>
+      <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill="#E0F2FE" />
+      <circle cx="8.2" cy="8.4" r="3.2" fill="#FBBF24" stroke="#F59E0B" strokeWidth="1" />
+      <path d="M8.2 3.3v1.2M3.4 8.4h1.2M4.9 5.1l.9.9M11.4 5.1l-.9.9" stroke="#F59E0B" strokeWidth="1.2" strokeLinecap="round" />
+      <path d="M7.4 16.8h10.1a3 3 0 0 0 .4-6 5 5 0 0 0-9.4-1.6 3.8 3.8 0 0 0-1.1 7.6Z" fill="#FFFFFF" stroke="#0EA5E9" strokeWidth="1.3" strokeLinejoin="round" />
+      <path d="M9.4 19.2 8.6 21M13 19.2 12.2 21M16.6 19.2 15.8 21" stroke="#2563EB" strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="18.8" cy="18.8" r="1.5" fill="#38BDF8" />
+    </>
+  ),
 };
 
 const FALLBACK: ReactNode = (

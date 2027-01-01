@@ -8,9 +8,10 @@ import (
 	"nicetools/backend/internal/tools/docscan"
 	"nicetools/backend/internal/tools/llmadmit"
 	"nicetools/backend/internal/tools/llmconnectivity"
+	"nicetools/backend/internal/tools/weather"
 )
 
 // All 返回全部工具后端模块，启动时装配。
 func All() []module.Module {
-	return []module.Module{cloudnotes.New(), docscan.New(), llmadmit.New(), llmconnectivity.New()}
+	return []module.Module{cloudnotes.New(), docscan.New(), llmadmit.New(), llmconnectivity.New(), weather.New()}
 }
